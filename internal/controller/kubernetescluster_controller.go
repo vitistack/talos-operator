@@ -48,6 +48,11 @@ type KubernetesClusterReconciler struct {
 func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	_ = logf.FromContext(ctx)
 
+	var kubernetesCluster vitistackv1alpha1.KubernetesCluster
+	if err := r.Get(ctx, req.NamespacedName, &kubernetesCluster); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+
 	// TODO(user): your logic here
 
 	return ctrl.Result{}, nil
