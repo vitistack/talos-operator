@@ -1,6 +1,0 @@
-source:
-  supplier: vitistack
-
-golang:
-  search-local-mod-cache-licenses: true
-  search-remote-licenses: true
