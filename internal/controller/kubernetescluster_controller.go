@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package controller
+package vitistack
 
 import (
 	"context"
@@ -30,6 +30,9 @@ import (
 type KubernetesClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// Config for poll interval
+	Config ControllerConfig
 }
 
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters,verbs=get;list;watch;create;update;patch;delete
