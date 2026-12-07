@@ -21,6 +21,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/vitistack/common/pkg/operator/finalizers/v2"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -83,6 +84,17 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		}
 	}()
 
+	if !kubernetesCluster.GetDeletionTimestamp().IsZero() {
+		if !finalizers.Contains(&kubernetesCluster, finalizerName) {
+			return ctrl.Result{}, nil
+		}
+		return r.handleDeletion(ctx, &kubernetesCluster, statusPatch)
+	}
+
+	if added, err := finalizers.Add(ctx, r, &kubernetesCluster, finalizerName); err != nil || added {
+		return ctrl.Result{}, err
+	}
+
 	// TODO(user): your logic here
 
 	return ctrl.Result{}, nil
@@ -94,4 +106,9 @@ func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&vitistackv1alpha1.KubernetesCluster{}).
 		Named("kubernetescluster").
 		Complete(r)
+}
+
+func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch vitistackv1alpha1ac.KubernetesClusterStatusUpdater) (ctrl.Result, error) {
+	// TODO(user): add deletion logic here
+	return ctrl.Result{}, nil
 }
