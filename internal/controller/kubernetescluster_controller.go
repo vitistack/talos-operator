@@ -18,12 +18,20 @@ package vitistack
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
+	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+)
+
+const (
+	requeueStatusConflict = 1 * time.Second
 )
 
 // KubernetesClusterReconciler reconciles a KubernetesCluster object
@@ -48,13 +56,32 @@ type KubernetesClusterReconciler struct {
 //
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
-func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
 	_ = logf.FromContext(ctx)
 
 	var kubernetesCluster vitistackv1alpha1.KubernetesCluster
 	if err := r.Get(ctx, req.NamespacedName, &kubernetesCluster); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+
+	// todo better variable for "talos"
+	if kubernetesCluster.Spec.Cluster.Provider != "talos" {
+		return ctrl.Result{}, nil
+	}
+	statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(&kubernetesCluster, string(StatusFieldOwner))
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	defer func() {
+		if uerr := statusPatch.Apply(ctx, r.Client, StatusFieldOwner, client.ForceOwnership); client.IgnoreNotFound(uerr) != nil {
+			if apierrors.IsConflict(uerr) {
+				res, err = ctrl.Result{RequeueAfter: requeueStatusConflict}, nil
+				return
+			}
+			res, err = ctrl.Result{}, errors.Join(err, uerr)
+		}
+	}()
 
 	// TODO(user): your logic here
 
