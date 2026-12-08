@@ -44,6 +44,14 @@ type KubernetesClusterReconciler struct {
 	Config ControllerConfig
 }
 
+// SetupWithManager sets up the controller with the Manager.
+func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&vitistackv1alpha1.KubernetesCluster{}).
+		Named("kubernetescluster").
+		Complete(r)
+}
+
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/finalizers,verbs=update
@@ -98,14 +106,6 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	// TODO(user): your logic here
 
 	return ctrl.Result{}, nil
-}
-
-// SetupWithManager sets up the controller with the Manager.
-func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&vitistackv1alpha1.KubernetesCluster{}).
-		Named("kubernetescluster").
-		Complete(r)
 }
 
 func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch vitistackv1alpha1ac.KubernetesClusterStatusUpdater) (ctrl.Result, error) {
