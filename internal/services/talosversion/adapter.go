@@ -96,10 +96,13 @@ func GetTalosVersionAdapter(version string) TalosVersionAdapter {
 	case minor == 12:
 		vlog.Infof("Using Talos v1.12.x adapter for version %s", cleanVersion)
 		return NewV1_12Adapter()
-	default:
-		// For v1.13+ use the latest known adapter
-		vlog.Infof("Using Talos v1.13.x adapter for version %s (future version)", cleanVersion)
+	case minor == 13:
+		vlog.Infof("Using Talos v1.13.x adapter for version %s", cleanVersion)
 		return NewV1_13Adapter()
+	default:
+		// For v1.14+ use the latest known adapter
+		vlog.Infof("Using Talos v1.14.x adapter for version %s", cleanVersion)
+		return NewV1_14Adapter()
 	}
 }
 
@@ -111,5 +114,5 @@ func GetCurrentTalosVersionAdapter() TalosVersionAdapter {
 
 // ListSupportedVersions returns a list of supported Talos version ranges.
 func ListSupportedVersions() []string {
-	return []string{versionV1_11, versionV1_12, versionV1_13}
+	return []string{versionV1_11, versionV1_12, versionV1_13, versionV1_14}
 }

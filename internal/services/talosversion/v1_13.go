@@ -2,7 +2,6 @@
 package talosversion
 
 // V1_13Adapter handles Talos v1.13.x configuration
-// This is a forward-looking adapter that extends v1.12.x behavior
 type V1_13Adapter struct {
 	multiDocAdapter
 }
@@ -14,7 +13,7 @@ func NewV1_13Adapter() *V1_13Adapter {
 			baseAdapter: baseAdapter{
 				config: adapterConfig{
 					version:           versionV1_13,
-					kubernetesVersion: "1.36.1", // Estimated
+					kubernetesVersion: "1.36.1",
 					etcdVersion:       defaultEtcdVersion,
 					etcdRegistry:      defaultEtcdRegistry,
 					multiDoc:          true,

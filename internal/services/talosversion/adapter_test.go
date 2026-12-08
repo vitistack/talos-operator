@@ -62,7 +62,8 @@ func TestGetTalosVersionAdapter_FutureVersions(t *testing.T) {
 		want    string
 	}{
 		{"v1.13.0", "v1.13.0", versionV1_13},
-		{"v1.14.0", "v1.14.0", versionV1_13}, // Future versions use latest known adapter
+		{"v1.14.7", "v1.14.7", versionV1_14},
+		{"v1.15.0", "v1.15.0", versionV1_14}, // Future versions use latest known adapter
 	}
 
 	for _, tt := range tests {
@@ -227,6 +228,7 @@ func TestDefaultKubernetesVersion(t *testing.T) {
 		{versionTagV1_11, NewV1_11Adapter(), "1.34.1"},
 		{versionTagV1_12, NewV1_12Adapter(), "1.35.4"},
 		{versionTagV1_13, NewV1_13Adapter(), "1.36.1"},
+		{versionTagV1_14, NewV1_14Adapter(), "1.37.1"},
 	}
 
 	for _, tt := range tests {
@@ -247,6 +249,7 @@ func TestDefaultEtcdVersion(t *testing.T) {
 		{versionTagV1_11, NewV1_11Adapter(), "3.5.17"},
 		{versionTagV1_12, NewV1_12Adapter(), defaultEtcdVersion},
 		{versionTagV1_13, NewV1_13Adapter(), defaultEtcdVersion},
+		{versionTagV1_14, NewV1_14Adapter(), "3.7.4"},
 	}
 
 	for _, tt := range tests {
@@ -417,7 +420,7 @@ func TestListSupportedVersions(t *testing.T) {
 	}
 
 	// Check that expected versions are present
-	expected := []string{versionV1_11, versionV1_12, versionV1_13}
+	expected := []string{versionV1_11, versionV1_12, versionV1_13, versionV1_14}
 	for _, v := range expected {
 		found := slices.Contains(versions, v)
 		if !found {
