@@ -53,7 +53,7 @@ When each node is upgraded, it goes through these stages:
 ┌─────────────────────────────────────────────────────────────────┐
 │  1. DOWNLOAD NEW IMAGE                                          │
 │     Node downloads the new Talos installer image                │
-│     (e.g., ghcr.io/siderolabs/installer:v1.13.x)               │
+│     (e.g., factory.talos.dev/<platform>-installer/<id>:v1.14.x) │
 │     Duration: ~30-60 seconds (depends on network)               │
 └─────────────────────────────────────────────────────────────────┘
                               │
@@ -192,6 +192,30 @@ the required list changes, so a cluster is not re-probed on every pass.
 Moving the pin changes no node. Nodes added afterwards install the full set,
 and existing nodes get it at their next Talos upgrade (or through the opt-in
 extension enforcement pass, `TALOS_EXTENSION_ENFORCE_ENABLED`).
+
+### Upgrading to Talos v1.14
+
+Talos v1.14 changes how machine configs are laid out and what new clusters get
+by default. The operator handles this as follows:
+
+- **Config format follows the cluster, not the operator.** Clusters created on
+  the v1.14 contract keep Kubernetes node settings in `KubeNodeConfig`,
+  `KubeletConfig` and the other `Kube*Config` documents. Clusters created
+  before v1.14 keep the v1alpha1 layout (`machine.nodeAnnotations`,
+  `machine.kubelet.*`, `cluster.apiServer.*`, …) after upgrading to v1.14, and
+  templates regenerated after an upgrade stay in that format. Talos rejects
+  configs that set the same setting in both places, so node patches
+  (annotations, registration taints, Kubernetes upgrade images) are written in
+  whichever format the stored template uses.
+- **New defaults apply to new clusters only.** The v1.14 contract enables
+  workload isolation (`SecurityProfileConfig`) and filesystem trim
+  (`FilesystemTrimConfig`). Upgraded clusters keep their v1.13 defaults.
+- **etcd metrics moved to port 2383** with etcd 3.7. Update scrape configs and
+  firewall rules that target the old port.
+- **`ghcr.io/siderolabs/installer` is no longer published** from v1.14. Use a
+  factory installer (`factory.talos.dev/<platform>-installer/<schematic>:<ver>`).
+- **The operator upgrades one minor version at a time**: go v1.13 → v1.14,
+  not v1.12 → v1.14.
 
 ### Rollback
 
