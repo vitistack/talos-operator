@@ -147,3 +147,89 @@ func TestKubeletAndInstallImage(t *testing.T) {
 		})
 	}
 }
+
+// multiDocControlPlaneConfig is a Talos v1.14 control plane config, which keeps
+// component images in Kube*Config documents. Talos rejects images set in the
+// v1alpha1 cluster section as well.
+const multiDocControlPlaneConfig = `version: v1alpha1
+machine:
+  type: controlplane
+  token: abcdef.0123456789abcdef
+  ca:
+    crt: ""
+    key: ""
+cluster:
+  controlPlane:
+    endpoint: https://10.0.0.1:6443
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+image: ghcr.io/siderolabs/kubelet:v1.36.5
+---
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+image: registry.k8s.io/kube-apiserver:v1.36.3
+---
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+image: registry.k8s.io/kube-controller-manager:v1.36.3
+---
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+image: registry.k8s.io/kube-scheduler:v1.36.3
+---
+apiVersion: v1alpha1
+kind: KubeProxyConfig
+image: registry.k8s.io/kube-proxy:v1.36.3
+`
+
+func TestKubernetesImagesConfigMultiDoc(t *testing.T) {
+	t.Parallel()
+	s := NewTalosClientService()
+	provider, err := configloader.NewFromBytes([]byte(multiDocControlPlaneConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	patched, changed, err := s.kubernetesImagesConfig(provider, "v1.37.1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("control plane on v1.36 reported as already on v1.37.1")
+	}
+	cfg, err := configloader.NewFromBytes(patched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{
+		"kubelet":            cfg.K8sKubeletConfig().Image(),
+		"apiserver":          cfg.K8sAPIServerConfig().Image(),
+		"controller-manager": cfg.K8sControllerManagerConfig().Image(),
+		"scheduler":          cfg.K8sSchedulerConfig().Image(),
+		"proxy":              cfg.K8sProxyConfig().Image(),
+	} {
+		if !strings.HasSuffix(got, ":v1.37.1") {
+			t.Errorf("%s image = %q, want tag v1.37.1", name, got)
+		}
+	}
+	if n := strings.Count(string(patched), ":v1.37.1"); n != 5 {
+		t.Errorf("config holds %d v1.37.1 images, want 5; a copy in the v1alpha1 document makes Talos v1.14 reject it", n)
+	}
+
+	if _, changed, err := s.kubernetesImagesConfig(cfg, "v1.37.1", true); err != nil || changed {
+		t.Errorf("config with every target image reported changed=%t err=%v, want nothing to apply", changed, err)
+	}
+
+	workerPatched, _, err := s.kubernetesImagesConfig(provider, "v1.37.1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := configloader.NewFromBytes(workerPatched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := worker.K8sAPIServerConfig().Image(); got != "registry.k8s.io/kube-apiserver:v1.36.3" {
+		t.Errorf("worker patch changed apiserver image to %q", got)
+	}
+}

@@ -18,7 +18,9 @@ import (
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
+	k8sconfig "github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	v1alpha1config "github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 	"github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/k8s"
@@ -1010,9 +1012,15 @@ func (s *TalosClientService) kubernetesImagesConfig(
 	targetVersion string,
 	isControlPlane bool,
 ) ([]byte, bool, error) {
-	newProvider, err := provider.PatchV1Alpha1(func(cfg *v1alpha1config.Config) error {
-		return s.patchKubernetesImages(cfg, targetVersion, isControlPlane)
-	})
+	var newProvider talosconfig.Provider
+	var err error
+	if hasDocument(provider, k8sconfig.KubeletConfig) {
+		newProvider, err = patchKubernetesImageDocuments(provider, targetVersion, isControlPlane)
+	} else {
+		newProvider, err = provider.PatchV1Alpha1(func(cfg *v1alpha1config.Config) error {
+			return s.patchKubernetesImages(cfg, targetVersion, isControlPlane)
+		})
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to patch machine config: %w", err)
 	}
@@ -1026,6 +1034,44 @@ func (s *TalosClientService) kubernetesImagesConfig(
 		return nil, false, fmt.Errorf("failed to serialize current config: %w", err)
 	}
 	return cfgBytes, !bytes.Equal(currentBytes, cfgBytes), nil
+}
+
+// hasDocument reports whether the config contains a document of the given kind.
+func hasDocument(provider talosconfig.Provider, kind string) bool {
+	for _, doc := range provider.Documents() {
+		if doc.Kind() == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// patchKubernetesImageDocuments sets the Kubernetes images in the Kube*Config
+// documents that Talos v1.14 configs keep them in. Setting them in the v1alpha1
+// document as well would make Talos reject the config.
+func patchKubernetesImageDocuments(provider talosconfig.Provider, targetVersion string, isControlPlane bool) (talosconfig.Provider, error) {
+	images := map[string]string{
+		k8sconfig.KubeletConfig: "ghcr.io/siderolabs/kubelet:" + targetVersion,
+	}
+	if isControlPlane {
+		images[k8sconfig.KubeAPIServerConfig] = "registry.k8s.io/kube-apiserver:" + targetVersion
+		images[k8sconfig.KubeControllerManagerConfig] = "registry.k8s.io/kube-controller-manager:" + targetVersion
+		images[k8sconfig.KubeSchedulerConfig] = "registry.k8s.io/kube-scheduler:" + targetVersion
+		images[k8sconfig.KubeProxyConfig] = "registry.k8s.io/kube-proxy:" + targetVersion
+	}
+	patches := make([]string, 0, len(images))
+	for kind, image := range images {
+		patches = append(patches, fmt.Sprintf("apiVersion: v1alpha1\nkind: %s\nimage: %s\n", kind, image))
+	}
+	loaded, err := configpatcher.LoadPatches(patches)
+	if err != nil {
+		return nil, fmt.Errorf("loading image patches: %w", err)
+	}
+	patched, err := configpatcher.Apply(configpatcher.WithConfig(provider), loaded)
+	if err != nil {
+		return nil, fmt.Errorf("applying image patches: %w", err)
+	}
+	return patched.Config()
 }
 
 // NodeHasKubeletImage checks if a node's active machine config already specifies
