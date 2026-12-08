@@ -731,3 +731,55 @@ func TestNodePatchesFitTheTemplateFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestKeepConfigFormat(t *testing.T) {
+	t.Parallel()
+	v113Template := workerTemplate(t, "v1.13.12")
+	v114Template := workerTemplate(t, "v1.14.7")
+	tests := []struct {
+		name     string
+		contract *config.VersionContract
+		template []byte
+		want     *config.VersionContract
+	}{
+		{"cluster created on v1.13 keeps v1alpha1 format", config.TalosVersion1_14, v113Template, config.TalosVersion1_13},
+		{"cluster created on v1.14 keeps multi-doc format", config.TalosVersion1_14, v114Template, config.TalosVersion1_14},
+		{"no stored template uses the operator contract", config.TalosVersion1_14, nil, config.TalosVersion1_14},
+		{"older operator contract is never raised", config.TalosVersion1_13, v114Template, config.TalosVersion1_13},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := keepConfigFormat(tt.contract, tt.template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != tt.want.String() {
+				t.Errorf("keepConfigFormat() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRegeneratedTemplatesKeepTheirFormat(t *testing.T) {
+	t.Parallel()
+	secretsBundle, err := secrets.NewBundle(secrets.NewFixedClock(time.Now()), config.TalosVersion1_13)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster := &vitistackv1alpha1.KubernetesCluster{}
+	cluster.Spec.Cluster.ClusterId = "test"
+
+	regenerated, err := (&TalosConfigService{}).GenerateTalosConfigBundleWithSecrets(
+		cluster, []string{"10.0.0.1"}, secretsBundle, nil, nil, nil, "1.36.6", workerTemplate(t, "v1.13.12"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlPlane, err := (&TalosConfigService{}).SerializeControlPlaneConfig(regenerated.Bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if format, err := detectNodeConfigFormat(controlPlane); err != nil || format != formatV1Alpha1 {
+		t.Errorf("regenerated template format = %v (err %v), want v1alpha1 like the stored one", format, err)
+	}
+}

@@ -1024,6 +1024,13 @@ func (s *UpgradeService) RegenerateMachineConfigsAfterUpgrade(
 		tenantPatches = nil
 	}
 
+	// The stored template decides the config format, so clusters created before
+	// Talos v1.14 keep the v1alpha1 format.
+	existingTemplate, err := s.stateService.GetControlPlaneTemplate(ctx, cluster)
+	if err != nil {
+		return fmt.Errorf("failed to get control plane template: %w", err)
+	}
+
 	// Regenerate the config bundle using the existing secrets
 	// This preserves cluster identity (certs, keys, tokens) while generating
 	// configs compatible with the new Talos version
@@ -1035,6 +1042,7 @@ func (s *UpgradeService) RegenerateMachineConfigsAfterUpgrade(
 		nil,                       // control plane specific patches (not used)
 		nil,                       // worker specific patches (not used)
 		kubernetesVersionOverride, // K8s version override (used after K8s upgrade)
+		existingTemplate,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to regenerate config bundle: %w", err)

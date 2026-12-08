@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 )
@@ -36,6 +37,25 @@ func detectNodeConfigFormat(cfgYAML []byte) (nodeConfigFormat, error) {
 		}
 	}
 	return formatV1Alpha1, nil
+}
+
+// keepConfigFormat returns the contract to regenerate a cluster's templates
+// with. A cluster created before Talos v1.14 keeps the v1alpha1 format, and its
+// v1.13 defaults, rather than switching format and defaults mid-life (workload
+// isolation and filesystem trim would otherwise turn on). An empty template
+// means there is nothing to keep.
+func keepConfigFormat(contract *config.VersionContract, existingTemplate []byte) (*config.VersionContract, error) {
+	if len(existingTemplate) == 0 || !contract.Greater(config.TalosVersion1_13) {
+		return contract, nil
+	}
+	format, err := detectNodeConfigFormat(existingTemplate)
+	if err != nil {
+		return nil, err
+	}
+	if format == formatV1Alpha1 {
+		return config.TalosVersion1_13, nil
+	}
+	return contract, nil
 }
 
 // nodeAnnotationsPatch renders a patch that sets Kubernetes node annotations.

@@ -1459,6 +1459,19 @@ func (s *TalosStateService) GetSecretsBundle(
 	return bundleData, nil
 }
 
+// GetControlPlaneTemplate returns the stored control plane machine config
+// template, or nil when none is stored.
+func (s *TalosStateService) GetControlPlaneTemplate(
+	ctx context.Context,
+	cluster *vitistackv1alpha1.KubernetesCluster,
+) ([]byte, error) {
+	secret, err := s.secretService.GetTalosSecret(ctx, cluster)
+	if err != nil {
+		return nil, err
+	}
+	return secret.Data["controlplane.yaml"], nil
+}
+
 // SetKubeSystemUID stores the kube-system namespace UID in the secret
 func (s *TalosStateService) SetKubeSystemUID(ctx context.Context, cluster *vitistackv1alpha1.KubernetesCluster, uid string) error {
 	maxRetries := 3

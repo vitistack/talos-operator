@@ -175,6 +175,7 @@ func (s *TalosConfigService) GenerateTalosConfigBundleWithSecrets(
 	tenantPatchesControlPlane []string,
 	tenantPatchesWorker []string,
 	kubernetesVersionOverride string,
+	existingTemplate []byte,
 ) (*TalosConfigBundle, error) {
 	clusterId := cluster.Spec.Cluster.ClusterId
 	controlPlaneEndpoint := fmt.Sprintf("https://%s:6443", endpointIPs[0])
@@ -187,7 +188,10 @@ func (s *TalosConfigService) GenerateTalosConfigBundleWithSecrets(
 	} else {
 		kubernetesVersion = getKubernetesVersion(cluster)
 	}
-	versionContract := getTalosVersionContract()
+	versionContract, err := keepConfigFormat(getTalosVersionContract(), existingTemplate)
+	if err != nil {
+		return nil, fmt.Errorf("choosing config format from stored template: %w", err)
+	}
 
 	// Build generate options with existing secrets
 	genOptions := []generate.Option{
