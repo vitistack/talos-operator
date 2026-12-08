@@ -1,0 +1,93 @@
+---
+name: talos-adapters
+description: Pattern for implementing the Talos gRPC/config adapter (internal/talos) and workload Kubernetes adapter (internal/workload) behind consumer-owned interfaces. Use when adding or modifying Talos RPC calls, config generation, version adapters, or workload cluster operations.
+---
+
+# Talos & workload adapters pattern
+
+Follow `docs/ARCHITECTURE.md`. Work test-first before implementing new adapter
+methods or error mappings.
+
+## Where things live
+
+- The **controller package** (`internal/controller/vitistack`) owns the
+  vocabulary: consumer interfaces (`TalosClient`, `ConfigBuilder`,
+  `WorkloadClient`), domain types (`NodeInfo`, `NodeState`, `ClusterBundle`,
+  `EtcdHealth`, `UpgradeState`), and typed errors (`RetryError`, `RejectedError`).
+  It never imports `internal/talos`, `internal/workload`,
+  `github.com/siderolabs/talos`, or `k8s.io/client-go/kubernetes`.
+- **`internal/talos`** implements `TalosClient` and `ConfigBuilder`, importing
+  the controller package's types (dependency points inward). It never imports
+  `client.Client` or `ctrl`.
+- **`internal/workload`** implements `WorkloadClient`, importing the controller
+  package's types. It never imports `ctrl` or `internal/talos`.
+- `cmd/main.go` builds one stateless `*talos.Client` and one `*workload.Client`
+  and hands them to the reconciler.
+
+Keep interfaces narrow—only the methods the reconciler actually calls.
+
+## Statelessness & per-cluster credentials
+
+- Adapters hold only static operator configuration (RPC timeouts, default
+  installer image/schematic config, version adapter registry).
+- Per-cluster credentials (`talosconfig []byte` or `kubeconfig []byte`) and
+  target node IPs are passed as arguments to each call.
+- Every method takes `ctx context.Context` first and applies an explicit
+  per-operation timeout via `context.WithTimeout` so an unresponsive node never
+  hangs a reconcile worker.
+- Always close per-call Talos gRPC clients (`defer func() { _ = c.Close() }()`)
+  before returning.
+
+## Shared error & state types
+
+```go
+type NodeState int // NodeStateUnknown, NodeStateMaintenance, NodeStateConfigured, NodeStateUpgrading
+
+// RejectedError: retrying cannot help (invalid config, unsupported version).
+type RejectedError struct {
+	Message string
+	Err     error
+}
+
+// RetryError: the node or API cannot answer right now; try again after RetryAfter.
+type RetryError struct {
+	Message    string
+	RetryAfter time.Duration
+	Err        error
+}
+```
+
+## Talos / gRPC mapping
+
+All Talos SDK wire types, gRPC status codes, TLS maintenance-mode quirks, and
+Talos version-specific config differences stay unexported inside `internal/talos`:
+
+| Outcome | Adapter returns |
+|---|---|
+| Maintenance probe: insecure `Version` succeeds | `NodeStateMaintenance`, `nil` |
+| Maintenance probe: TLS `certificate required` | `NodeStateConfigured`, `nil` |
+| `Bootstrap`: already bootstrapped | `nil` (idempotent success) |
+| `codes.Unavailable`, `codes.DeadlineExceeded`, `io.EOF`, connection refused | `*RetryError{RetryAfter: ...}` |
+| `codes.InvalidArgument`, `codes.FailedPrecondition`, incompatible version | `*RejectedError{Message: ...}` |
+| `Upgrade`: locked / already in progress | `UpgradeStateRunning`, `nil` |
+| Anything else | plain wrapped error |
+
+Notes:
+
+- Never block or `time.Sleep` waiting for a node to reboot; return the state or
+  `*RetryError` and let the reconciler requeue.
+- Only safe, human-readable text goes into `RejectedError.Message`; raw gRPC or
+  Talos details stay in `Err` for logs.
+- Wrap errors with operation and target:
+  `fmt.Errorf("applying talos config to %s: %w", nodeIP, err)`.
+- Prefer `grpc/status.Code(err)` and `errors.Is` over string matching.
+
+## Testing adapters
+
+- **`internal/talos`**: table-driven unit tests (`t.Parallel()`) for error
+  mapping (every gRPC status code and sentinel), version-specific config patch
+  generation, and tenant patch application. Use in-process gRPC stubs where RPC
+  translation is exercised.
+- **`internal/workload`**: table-driven unit tests against
+  `k8s.io/client-go/kubernetes/fake` covering node readiness, cordon/drain,
+  orphaned node cleanup, and label/taint/annotation reconciliation.
