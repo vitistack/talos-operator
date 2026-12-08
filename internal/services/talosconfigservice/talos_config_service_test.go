@@ -3,9 +3,19 @@ package talosconfigservice
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/bundle"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
+	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/config/machine"
+	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	yaml "gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // testCustomInstallDisk is the install-disk path the tenant-override
@@ -599,5 +609,125 @@ func TestValidateTenantConfigYAMLRejectsInvalidYAML(t *testing.T) {
 
 	if err := ValidateTenantConfigYAML(badConfig); err == nil {
 		t.Fatalf("expected ValidateTenantConfigYAML to reject badly indented YAML")
+	}
+}
+
+// workerTemplate generates a worker role template the way the operator does,
+// using the version contract of talosVersion.
+func workerTemplate(t *testing.T, talosVersion string) []byte {
+	t.Helper()
+	contract, err := config.ParseContractFromVersion(talosVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretsBundle, err := secrets.NewBundle(secrets.NewFixedClock(time.Now()), contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBundle, err := bundle.NewBundle(bundle.WithInputOptions(&bundle.InputOptions{
+		ClusterName: "test",
+		Endpoint:    "https://10.0.0.1:6443",
+		KubeVersion: "1.36.6",
+		GenOptions: []generate.Option{
+			generate.WithVersionContract(contract),
+			generate.WithSecretsBundle(secretsBundle),
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template, err := configBundle.Serialize(encoder.CommentsDisabled, machine.TypeWorker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return template
+}
+
+// validationMode is a bare-metal node that is already installed.
+type validationMode struct{}
+
+func (validationMode) String() string        { return "metal" }
+func (validationMode) RequiresInstall() bool { return false }
+func (validationMode) InContainer() bool     { return false }
+
+// patchAndValidate applies patch to template and returns the config Talos
+// would accept, failing the test if Talos would reject it.
+func patchAndValidate(t *testing.T, template []byte, patch string) config.Provider {
+	t.Helper()
+	patches, err := configpatcher.LoadPatches([]string{patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patched, err := configpatcher.Apply(configpatcher.WithBytes(template), patches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchedBytes, err := patched.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return validated(t, patchedBytes)
+}
+
+func validated(t *testing.T, cfgYAML []byte) config.Provider {
+	t.Helper()
+	provider, err := configloader.NewFromBytes(cfgYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ValidateAsClient(validationMode{}); err != nil {
+		t.Fatalf("Talos rejects the patched config: %v", err)
+	}
+	return provider
+}
+
+func TestNodePatchesFitTheTemplateFormat(t *testing.T) {
+	t.Parallel()
+	for _, talosVersion := range []string{"v1.13.12", "v1.14.7"} {
+		t.Run(talosVersion, func(t *testing.T) {
+			t.Parallel()
+			template := workerTemplate(t, talosVersion)
+			format, err := detectNodeConfigFormat(template)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Run("annotations", func(t *testing.T) {
+				t.Parallel()
+				patch := nodeAnnotationsPatch(format, map[string]string{"vitistack.io/cluster-id": "abc"})
+				cfg := patchAndValidate(t, template, patch)
+				if got := cfg.K8sNodeConfig().Annotations()["vitistack.io/cluster-id"]; got != "abc" {
+					t.Errorf("annotation = %q, want %q", got, "abc")
+				}
+			})
+
+			t.Run("endpoint annotation", func(t *testing.T) {
+				t.Parallel()
+				patched, err := (&TalosConfigService{}).PatchNodeConfigWithEndpointIPs(template, "10.0.0.9")
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg := validated(t, patched)
+				want := "https://10.0.0.9:6443"
+				if got := cfg.K8sNodeConfig().Annotations()[vitistackv1alpha1.K8sEndpointAnnotation]; got != want {
+					t.Errorf("endpoint annotation = %q, want %q", got, want)
+				}
+			})
+
+			t.Run("register with taints", func(t *testing.T) {
+				t.Parallel()
+				patch := buildRegisterWithTaintsPatch(format, []corev1.Taint{
+					{Key: "gpu", Value: "true", Effect: corev1.TaintEffectNoSchedule},
+				})
+				cfg := patchAndValidate(t, template, patch)
+				taints, ok := cfg.K8sKubeletConfig().ExtraConfig()["registerWithTaints"].([]any)
+				if !ok || len(taints) != 1 {
+					t.Fatalf("registerWithTaints = %#v, want one taint", cfg.K8sKubeletConfig().ExtraConfig()["registerWithTaints"])
+				}
+				if len(cfg.K8sNodeConfig().Taints()) != 0 {
+					t.Errorf("taints %v are owned by Talos; the reconciler must own them after registration", cfg.K8sNodeConfig().Taints())
+				}
+			})
+		})
 	}
 }

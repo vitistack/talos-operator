@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/vitistack/common/pkg/loggers/vlog"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -42,15 +43,23 @@ func DesiredNodeLabelsAndTaints(cluster *vitistackv1alpha1.KubernetesCluster, m 
 
 // buildRegisterWithTaintsPatch registers taints when the kubelet first creates the
 // Node, so no pod can schedule before the reconciler runs. Kubelet does not own them
-// afterwards, which leaves day-2 changes to the operator's reconciler.
-func buildRegisterWithTaintsPatch(taints []corev1.Taint) string {
+// afterwards, which leaves day-2 changes to the operator's reconciler. That is why
+// multi-doc configs use KubeletConfig rather than KubeNodeConfig taints, which
+// Talos keeps enforcing.
+func buildRegisterWithTaintsPatch(format nodeConfigFormat, taints []corev1.Taint) string {
 	if len(taints) == 0 {
 		return ""
 	}
 	var patch strings.Builder
-	patch.WriteString("machine:\n  kubelet:\n    extraConfig:\n      registerWithTaints:\n")
+	indent := "        "
+	if format == formatMultiDoc {
+		fmt.Fprintf(&patch, "apiVersion: v1alpha1\nkind: %s\nconfig:\n  registerWithTaints:\n", k8s.KubeletConfig)
+		indent = "    "
+	} else {
+		patch.WriteString("machine:\n  kubelet:\n    extraConfig:\n      registerWithTaints:\n")
+	}
 	for _, t := range taints {
-		fmt.Fprintf(&patch, "        - key: %q\n          value: %q\n          effect: %s\n", t.Key, t.Value, t.Effect)
+		fmt.Fprintf(&patch, "%s- key: %q\n%s  value: %q\n%s  effect: %s\n", indent, t.Key, indent, t.Value, indent, t.Effect)
 	}
 	return patch.String()
 }

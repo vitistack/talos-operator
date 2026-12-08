@@ -40,7 +40,7 @@ func TestDesiredNodeLabelsAndTaints(t *testing.T) {
 		t.Errorf("expected only valid taint, got %v", taints)
 	}
 
-	patch := buildRegisterWithTaintsPatch(taints)
+	patch := buildRegisterWithTaintsPatch(formatV1Alpha1, taints)
 	if !strings.Contains(patch, "registerWithTaints:") || !strings.Contains(patch, "effect: NoSchedule") {
 		t.Errorf("unexpected patch: %s", patch)
 	}

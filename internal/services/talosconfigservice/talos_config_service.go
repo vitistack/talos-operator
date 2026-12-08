@@ -330,6 +330,11 @@ func (s *TalosConfigService) PrepareNodeConfig(
 	// Get the version adapter for current Talos version
 	adapter := talosversion.GetCurrentTalosVersionAdapter()
 
+	format, err := detectNodeConfigFormat(roleYAML)
+	if err != nil {
+		return nil, fmt.Errorf("detecting node config format: %w", err)
+	}
+
 	// Build patches for per-node customization
 	var patches []string
 
@@ -360,13 +365,13 @@ func (s *TalosConfigService) PrepareNodeConfig(
 	}
 
 	// Build node annotations patch
-	annotationsPatch := s.buildNodeAnnotationsPatch(cluster, m)
+	annotationsPatch := s.buildNodeAnnotationsPatch(format, cluster, m)
 	if annotationsPatch != "" {
 		patches = append(patches, annotationsPatch)
 	}
 
 	if _, taints := DesiredNodeLabelsAndTaints(cluster, m); len(taints) > 0 {
-		patches = append(patches, buildRegisterWithTaintsPatch(taints))
+		patches = append(patches, buildRegisterWithTaintsPatch(format, taints))
 	}
 
 	// NOTE: tenantOverrides are intentionally NOT applied here.
@@ -494,7 +499,7 @@ func cidrToNetmask(cidr string) string {
 }
 
 // buildNodeAnnotationsPatch builds a YAML patch for node annotations
-func (s *TalosConfigService) buildNodeAnnotationsPatch(cluster *vitistackv1alpha1.KubernetesCluster, m *vitistackv1alpha1.Machine) string {
+func (s *TalosConfigService) buildNodeAnnotationsPatch(format nodeConfigFormat, cluster *vitistackv1alpha1.KubernetesCluster, m *vitistackv1alpha1.Machine) string {
 	country, az := ExtractDatacenterInfo(cluster.Spec.Cluster.Datacenter)
 
 	annotations := map[string]string{
@@ -554,13 +559,7 @@ func (s *TalosConfigService) buildNodeAnnotationsPatch(cluster *vitistackv1alpha
 		annotations[vitistackv1alpha1.NodePoolAnnotation] = nodePool
 	}
 
-	// Build the patch YAML
-	var patch strings.Builder
-	patch.WriteString("machine:\n  nodeAnnotations:\n")
-	for key, value := range annotations {
-		fmt.Fprintf(&patch, "    %s: %q\n", key, value)
-	}
-	return patch.String()
+	return nodeAnnotationsPatch(format, annotations)
 }
 
 // MergeRoleTemplateWithOverrides applies tenant overrides to a role template using configpatcher.
@@ -689,9 +688,13 @@ func (s *TalosConfigService) PatchVirtualMachineCustomization(in []byte, install
 
 // PatchNodeConfigWithEndpointIPs patches the node config to add endpoint IP annotation.
 func (s *TalosConfigService) PatchNodeConfigWithEndpointIPs(nodeConfig []byte, endpointIP string) ([]byte, error) {
-	patch := fmt.Sprintf(`machine:
-  nodeAnnotations:
-    %s: "https://%s:6443"`, vitistackv1alpha1.K8sEndpointAnnotation, endpointIP)
+	format, err := detectNodeConfigFormat(nodeConfig)
+	if err != nil {
+		return nil, fmt.Errorf("detecting node config format: %w", err)
+	}
+	patch := nodeAnnotationsPatch(format, map[string]string{
+		vitistackv1alpha1.K8sEndpointAnnotation: fmt.Sprintf("https://%s:6443", endpointIP),
+	})
 
 	patches, err := configpatcher.LoadPatches([]string{patch})
 	if err != nil {
