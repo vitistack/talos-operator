@@ -69,3 +69,81 @@ func TestKubernetesImagesConfig(t *testing.T) {
 		t.Errorf("worker with the target kubelet reported changed=%t err=%v, want nothing to apply", changed, err)
 	}
 }
+
+// multiDocWorkerConfig is a worker config in the Talos v1.14 multi-document
+// format: the kubelet image lives in a KubeletConfig document and the installer
+// image in an UnattendedInstallConfig document, not in the v1alpha1 machine section.
+const multiDocWorkerConfig = `version: v1alpha1
+machine:
+  type: worker
+  token: abcdef.0123456789abcdef
+  ca:
+    crt: ""
+    key: ""
+cluster:
+  controlPlane:
+    endpoint: https://10.0.0.1:6443
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+image: ghcr.io/siderolabs/kubelet:v1.37.1
+---
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: factory.talos.dev/nocloud-installer/abc:v1.14.7
+`
+
+const v1alpha1WorkerConfig = `version: v1alpha1
+machine:
+  type: worker
+  token: abcdef.0123456789abcdef
+  ca:
+    crt: ""
+    key: ""
+  kubelet:
+    image: ghcr.io/siderolabs/kubelet:v1.36.5
+  install:
+    image: factory.talos.dev/nocloud-installer/abc:v1.13.12
+cluster:
+  controlPlane:
+    endpoint: https://10.0.0.1:6443
+`
+
+func TestKubeletAndInstallImage(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name             string
+		config           string
+		wantKubeletImage string
+		wantInstallImage string
+	}{
+		{
+			name:             "v1alpha1 config",
+			config:           v1alpha1WorkerConfig,
+			wantKubeletImage: "ghcr.io/siderolabs/kubelet:v1.36.5",
+			wantInstallImage: "factory.talos.dev/nocloud-installer/abc:v1.13.12",
+		},
+		{
+			name:             "multi-document config",
+			config:           multiDocWorkerConfig,
+			wantKubeletImage: "ghcr.io/siderolabs/kubelet:v1.37.1",
+			wantInstallImage: "factory.talos.dev/nocloud-installer/abc:v1.14.7",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			provider, err := configloader.NewFromBytes([]byte(tt.config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := kubeletImage(provider); got != tt.wantKubeletImage {
+				t.Errorf("kubeletImage() = %q, want %q", got, tt.wantKubeletImage)
+			}
+			if got := installImage(provider); got != tt.wantInstallImage {
+				t.Errorf("installImage() = %q, want %q", got, tt.wantInstallImage)
+			}
+		})
+	}
+}

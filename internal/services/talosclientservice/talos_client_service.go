@@ -139,7 +139,7 @@ func (s *TalosClientService) ApplyConfigToNode(
 	// - Applies it (which triggers install and reboot)
 	//
 	// See: https://github.com/siderolabs/talos/blob/main/internal/app/maintenance/server.go
-	nodeCtx := talosclient.WithNodes(ctx, nodeIP)
+	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 	resp, err := nodeClient.ApplyConfiguration(nodeCtx, &machineapi.ApplyConfigurationRequest{
 		Data:   configData,
 		Mode:   machineapi.ApplyConfigurationRequest_AUTO,
@@ -256,7 +256,7 @@ func (s *TalosClientService) IsNodeInMaintenanceMode(nodeIP string) bool {
 	}
 	defer func() { _ = tClient.Close() }()
 
-	nodeCtx := talosclient.WithNodes(ctx, nodeIP)
+	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 	_, err = tClient.Version(nodeCtx)
 	// A successful insecure (no-cert) call means the node is still in maintenance
 	// mode; a secured node would have rejected it with a TLS certificate error.
@@ -366,7 +366,7 @@ func (s *TalosClientService) BootstrapTalosControlPlane(
 	ctx context.Context,
 	tClient *talosclient.Client,
 	controlPlaneIP string) error {
-	ctx = talosclient.WithNodes(ctx, controlPlaneIP)
+	ctx = talosclient.WithNode(ctx, controlPlaneIP)
 	if err := tClient.Bootstrap(ctx, &machineapi.BootstrapRequest{}); err != nil {
 		return fmt.Errorf("talos bootstrap failed: %w", err)
 	}
@@ -428,7 +428,7 @@ func (s *TalosClientService) GetKubeconfigWithRetry(
 		}
 
 		// Use endpoint IP for node context as well when using VIP/load balancer
-		ctxWithNode := talosclient.WithNodes(ctx, nodesIp)
+		ctxWithNode := talosclient.WithNode(ctx, nodesIp)
 
 		kubeconfig, err := tClient.Kubeconfig(ctxWithNode)
 		if err == nil && len(kubeconfig) > 0 {
@@ -628,7 +628,7 @@ func (s *TalosClientService) checkNodeReady(
 	}
 	defer func() { _ = tClient.Close() }()
 
-	nodeCtx := talosclient.WithNodes(ctx, nodeIP)
+	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 
 	// Query NodeStatus resource from the k8s namespace
 	// safe.StateListAll uses the default namespace from the resource definition
@@ -720,7 +720,7 @@ func (s *TalosClientService) upgradeNodeLegacy(
 	installerImage string,
 ) error {
 	// The node pulls and validates the installer image before it answers.
-	nodeCtx, cancel := context.WithTimeout(talosclient.WithNodes(ctx, nodeIP), installerPullTimeout)
+	nodeCtx, cancel := context.WithTimeout(talosclient.WithNode(ctx, nodeIP), installerPullTimeout)
 	defer cancel()
 
 	// Parameters: image, stage (false = immediate), force (false = normal).
@@ -960,7 +960,6 @@ func (s *TalosClientService) upgradeNodeKubernetes(
 	}
 	vlog.Info(fmt.Sprintf("Upgrading Kubernetes on node: ip=%s type=%s version=%s", nodeIP, nodeType, targetVersion))
 
-	// Use WithNode (singular) not WithNodes - COSI methods don't support one-to-many proxying
 	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 
 	// Fetch the current full machine config from the node via COSI
@@ -1044,18 +1043,34 @@ func (s *TalosClientService) NodeHasKubeletImage(
 		return false
 	}
 
-	var matches bool
-	_, _ = mc.Provider().PatchV1Alpha1(func(cfg *v1alpha1config.Config) error {
-		if cfg.MachineConfig != nil && cfg.MachineConfig.MachineKubelet != nil &&
-			cfg.MachineConfig.MachineKubelet.KubeletImage == expectedImage {
-			matches = true
-		}
-		return nil
-	})
-	return matches
+	return kubeletImage(mc.Provider()) == expectedImage
+}
+
+// kubeletImage returns the kubelet image from either config format: the
+// KubeletConfig document (Talos v1.14+ contract) or machine.kubelet.image.
+func kubeletImage(cfg talosconfig.Config) string {
+	kubelet := cfg.K8sKubeletConfig()
+	if kubelet == nil {
+		return ""
+	}
+	return kubelet.Image()
+}
+
+// installImage returns the installer image from either config format: the
+// UnattendedInstallConfig document (Talos v1.14+) or machine.install.image.
+func installImage(cfg talosconfig.Config) string {
+	if unattended := cfg.UnattendedInstallConfig(); unattended != nil {
+		return unattended.InstallerImage()
+	}
+	if cfg.Machine() == nil || cfg.Machine().Install() == nil {
+		return ""
+	}
+	return cfg.Machine().Install().Image()
 }
 
 // patchKubernetesImages patches the config with Kubernetes component images
+//
+//nolint:staticcheck // v1alpha1 image fields are deprecated in Talos v1.14 but remain the only place they live in v1alpha1-format configs
 func (s *TalosClientService) patchKubernetesImages(cfg *v1alpha1config.Config, targetVersion string, isControlPlane bool) error {
 	// Ensure machine config exists
 	if cfg.MachineConfig == nil {
@@ -1110,7 +1125,7 @@ func (s *TalosClientService) GetTalosVersion(
 	tClient *talosclient.Client,
 	nodeIP string,
 ) (string, error) {
-	nodeCtx := talosclient.WithNodes(ctx, nodeIP)
+	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 
 	resp, err := tClient.Version(nodeCtx)
 	if err != nil {
@@ -1191,7 +1206,7 @@ func (s *TalosClientService) GetKubernetesVersion(
 	tClient *talosclient.Client,
 	nodeIP string,
 ) (string, error) {
-	nodeCtx := talosclient.WithNodes(ctx, nodeIP)
+	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 
 	// The Version API returns both Talos and Kubernetes versions
 	resp, err := tClient.Version(nodeCtx)
@@ -1214,7 +1229,7 @@ func (s *TalosClientService) IsEtcdHealthy(
 	tClient *talosclient.Client,
 	nodeIP string,
 ) (bool, error) {
-	nodeCtx := talosclient.WithNodes(ctx, nodeIP)
+	nodeCtx := talosclient.WithNode(ctx, nodeIP)
 
 	// Use the ServiceInfo API to check etcd health
 	services, err := tClient.ServiceInfo(nodeCtx, "etcd")
@@ -1286,14 +1301,7 @@ func (s *TalosClientService) GetMachineInstallImage(
 		return "", fmt.Errorf("failed to fetch machine config from node %s: %w", nodeIP, err)
 	}
 
-	var image string
-	_, _ = mc.Provider().PatchV1Alpha1(func(cfg *v1alpha1config.Config) error {
-		if cfg.MachineConfig != nil && cfg.MachineConfig.MachineInstall != nil {
-			image = cfg.MachineConfig.MachineInstall.InstallImage
-		}
-		return nil
-	})
-	return image, nil
+	return installImage(mc.Provider()), nil
 }
 
 // GetInstalledExtensions returns the names of every system extension currently
