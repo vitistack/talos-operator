@@ -38,7 +38,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	vitistackcontroller "github.com/vitistack/talos-operator/internal/controller"
+	vitictrl "github.com/vitistack/talos-operator/internal/controller"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -196,7 +196,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := (&vitistackcontroller.KubernetesClusterReconciler{
+	if err := (&vitictrl.KubernetesClusterReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Config: *controllerConfig,
@@ -222,8 +222,8 @@ func main() {
 	}
 }
 
-func loadControllerConfig() (*vitistackcontroller.ControllerConfig, error) {
-	cfg, err := vitistackcontroller.LoadConfig(os.LookupEnv)
+func loadControllerConfig() (*vitictrl.ControllerConfig, error) {
+	cfg, err := vitictrl.LoadConfig(os.LookupEnv)
 	if err != nil {
 		return nil, fmt.Errorf("loading controller configuration: %w", err)
 	}
