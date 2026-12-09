@@ -6,6 +6,7 @@ cliVersion: 4.16.0
 domain: vitistack.io
 layout:
 - go.kubebuilder.io/v4
+multigroup: true
 projectName: talos-operator
 repo: github.com/vitistack/talos-operator
 resources:
