@@ -38,7 +38,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	vitictrl "github.com/vitistack/talos-operator/internal/controller"
+	vitictrl "github.com/vitistack/talos-operator/internal/controller/vitistack"
 	// +kubebuilder:scaffold:imports
 )
 
