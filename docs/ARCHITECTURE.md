@@ -3,8 +3,8 @@
 How `talos-operator` reconciles `KubernetesCluster` resources into running Talos
 Kubernetes clusters, and why it is built this way. The coding rules that follow
 from it are in [AGENTS.md](../AGENTS.md) and the skills under
-[.github/skills](../.github/skills): `talos-reconciler`, `talos-adapters`, and
-`reconciler-tdd`.
+[.github/skills](../.github/skills): `talos-reconciler`, `talos-adapters`,
+`reconciler-tdd`, and `go-design`.
 
 ## Layout
 
