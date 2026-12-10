@@ -724,6 +724,88 @@ func TestHandleUpdate(t *testing.T) {
 	}
 }
 
+func TestErrorResult(t *testing.T) {
+	t.Parallel()
+
+	errBoom := errors.New("boom")
+	const (
+		stepMsg  = "Could not reach node"
+		retryMsg = "Node is not answering"
+	)
+	tests := []struct {
+		name          string
+		err           error
+		wantResult    ctrl.Result
+		wantErr       error
+		wantCondition string
+		wantReason    string
+		wantMessage   string
+	}{
+		{
+			name: "retry requeues with the step reason and the adapter message",
+			err: &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: &RetryError{
+				Message: retryMsg, RetryAfter: time.Minute, Err: errBoom,
+			}},
+			wantResult:    ctrl.Result{RequeueAfter: time.Minute},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonNodeUnreachable,
+			wantMessage:   retryMsg,
+		},
+		{
+			name: "rejected is fatal and terminal",
+			err: &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: &RejectedError{
+				Message: "Unsupported version", Err: errBoom,
+			}},
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+			wantMessage:   "Unsupported version",
+		},
+		{
+			name:          "other error shows the step message",
+			err:           &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: errBoom},
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+			wantMessage:   stepMsg,
+		},
+		{
+			name:          "unwrapped error falls back to a generic message",
+			err:           errBoom,
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+			wantMessage:   "Could not upgrade the cluster",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(testCluster(), string(StatusFieldOwner))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			res, err := errorResult(statusPatch, tt.err)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+			if res != tt.wantResult {
+				t.Errorf("result = %+v, want %+v", res, tt.wantResult)
+			}
+			cond, ok := statusPatch.GetCondition(tt.wantCondition)
+			if !ok {
+				t.Fatalf("condition %s not set", tt.wantCondition)
+			}
+			if cond.Reason != tt.wantReason || cond.Message != tt.wantMessage {
+				t.Errorf("condition = %s %q, want %s %q", cond.Reason, cond.Message, tt.wantReason, tt.wantMessage)
+			}
+		})
+	}
+}
+
 // The node keeps running the old version while it drains and while Talos
 // installs the new one, so the next pass can still see it Running, Ready, and
 // on the old version. A change of etcd leader in that window must not drain or

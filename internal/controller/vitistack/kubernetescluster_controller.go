@@ -235,24 +235,33 @@ func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernet
 		return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 	}
 	if err != nil {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not read the cluster's talosconfig Secret"))
-		return ctrl.Result{}, fmt.Errorf("getting secret %s: %w", key.Name, err)
+		return errorResult(statusPatch, &stepError{
+			Message: "Could not read the cluster's talosconfig Secret",
+			Err:     fmt.Errorf("getting secret %s: %w", key.Name, err),
+		})
 	}
 	talosconfig, ok := secret.Data[talosconfigKey]
 	if !ok {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "The cluster's talosconfig Secret has no talosconfig"))
-		return ctrl.Result{}, fmt.Errorf("secret %s has no %s key", key.Name, talosconfigKey)
+		return errorResult(statusPatch, &stepError{
+			Message: "The cluster's talosconfig Secret has no talosconfig",
+			Err:     fmt.Errorf("secret %s has no %s key", key.Name, talosconfigKey),
+		})
 	}
 	kubeconfig, ok := secret.Data[kubeconfigKey]
 	if !ok {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "The cluster's talosconfig Secret has no kubeconfig"))
-		return ctrl.Result{}, fmt.Errorf("secret %s has no %s key", key.Name, kubeconfigKey)
+		return errorResult(statusPatch, &stepError{
+			Message: "The cluster's talosconfig Secret has no kubeconfig",
+			Err:     fmt.Errorf("secret %s has no %s key", key.Name, kubeconfigKey),
+		})
 	}
 
 	// upgrade control planes in place
 	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, talosVersion)
-	if err != nil || !done {
-		return res, err
+	if err != nil {
+		return errorResult(statusPatch, err)
+	}
+	if !done {
+		return res, nil
 	}
 
 	// TODO: upgrade workers by surge-and-replace before reporting the upgrade as completed.
@@ -288,8 +297,10 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		vitistackv1alpha1.ClusterIdAnnotation: kubernetesCluster.Spec.Cluster.ClusterId,
 		vitistackv1alpha1.NodeRoleAnnotation:  controlPlaneRole,
 	}); err != nil {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not list control plane machines"))
-		return false, ctrl.Result{}, fmt.Errorf("listing control plane machines: %w", err)
+		return false, ctrl.Result{}, &stepError{
+			Message: "Could not list control plane machines",
+			Err:     fmt.Errorf("listing control plane machines: %w", err),
+		}
 	}
 	if len(machines.Items) == 0 {
 		statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machines"))
@@ -312,17 +323,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		}
 
 		info, err := r.Talos.Node(ctx, talosconfig, ip)
-		if e, ok := errors.AsType[*RetryError](err); ok {
-			statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
-			return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
-		}
-		if e, ok := errors.AsType[*RejectedError](err); ok {
-			statusPatch.SetCondition(fatalCondition(e.Message))
-			return false, ctrl.Result{}, reconcile.TerminalError(e)
-		}
 		if err != nil {
-			statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not read the state of control plane node "+m.Name))
-			return false, ctrl.Result{}, fmt.Errorf("reading talos node %s: %w", m.Name, err)
+			return false, ctrl.Result{}, &stepError{
+				Reason:  reasonNodeUnreachable,
+				Message: "Could not read the state of control plane node " + m.Name,
+				Err:     fmt.Errorf("reading talos node %s: %w", m.Name, err),
+			}
 		}
 		if info.State != NodeStateRunning || !info.Ready {
 			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane node "+m.Name+" to be running and ready"))
@@ -342,17 +348,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	// TODO: will the "upgraded" list ever have more than 1 machine?
 	for _, n := range upgraded {
 		uncordoned, err := r.Workload.Uncordon(ctx, kubeconfig, n.name)
-		if e, ok := errors.AsType[*RetryError](err); ok {
-			statusPatch.SetCondition(upgradingCondition(reasonWorkloadUnreachable, e.Message))
-			return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
-		}
-		if e, ok := errors.AsType[*RejectedError](err); ok {
-			statusPatch.SetCondition(fatalCondition(e.Message))
-			return false, ctrl.Result{}, reconcile.TerminalError(e)
-		}
 		if err != nil {
-			statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not uncordon control plane node "+n.name))
-			return false, ctrl.Result{}, fmt.Errorf("uncordoning node %s: %w", n.name, err)
+			return false, ctrl.Result{}, &stepError{
+				Reason:  reasonWorkloadUnreachable,
+				Message: "Could not uncordon control plane node " + n.name,
+				Err:     fmt.Errorf("uncordoning node %s: %w", n.name, err),
+			}
 		}
 		if uncordoned {
 			log.Info("Uncordoned upgraded control plane node", "machine", n.name)
@@ -373,17 +374,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	target := pending[0]
 	if len(pending) > 1 {
 		leader, err := r.Talos.EtcdLeader(ctx, talosconfig, ips)
-		if e, ok := errors.AsType[*RetryError](err); ok {
-			statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
-			return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
-		}
-		if e, ok := errors.AsType[*RejectedError](err); ok {
-			statusPatch.SetCondition(fatalCondition(e.Message))
-			return false, ctrl.Result{}, reconcile.TerminalError(e)
-		}
 		if err != nil {
-			statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not find the etcd leader"))
-			return false, ctrl.Result{}, fmt.Errorf("finding etcd leader: %w", err)
+			return false, ctrl.Result{}, &stepError{
+				Reason:  reasonNodeUnreachable,
+				Message: "Could not find the etcd leader",
+				Err:     fmt.Errorf("finding etcd leader: %w", err),
+			}
 		}
 		if target.ip == leader {
 			target = pending[1]
@@ -401,17 +397,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 
 	// The Kubernetes Node is named after its Machine, as in v1.
 	drained, err := r.Workload.Drain(ctx, kubeconfig, target.name)
-	if e, ok := errors.AsType[*RetryError](err); ok {
-		statusPatch.SetCondition(upgradingCondition(reasonWorkloadUnreachable, e.Message))
-		return ctrl.Result{RequeueAfter: e.RetryAfter}, nil
-	}
-	if e, ok := errors.AsType[*RejectedError](err); ok {
-		statusPatch.SetCondition(fatalCondition(e.Message))
-		return ctrl.Result{}, reconcile.TerminalError(e)
-	}
 	if err != nil {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not drain control plane node "+target.name))
-		return ctrl.Result{}, fmt.Errorf("draining node %s: %w", target.name, err)
+		return ctrl.Result{}, &stepError{
+			Reason:  reasonWorkloadUnreachable,
+			Message: "Could not drain control plane node " + target.name,
+			Err:     fmt.Errorf("draining node %s: %w", target.name, err),
+		}
 	}
 	if !drained {
 		statusPatch.SetCondition(upgradingCondition(reasonDrainingNode, "Draining control plane node "+target.name+" before upgrading it"))
@@ -419,18 +410,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 	}
 
 	// TODO: is this really blocking?
-	err = r.Talos.Upgrade(ctx, talosconfig, target.ip, talosVersion)
-	if e, ok := errors.AsType[*RetryError](err); ok {
-		statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
-		return ctrl.Result{RequeueAfter: e.RetryAfter}, nil
-	}
-	if e, ok := errors.AsType[*RejectedError](err); ok {
-		statusPatch.SetCondition(fatalCondition(e.Message))
-		return ctrl.Result{}, reconcile.TerminalError(e)
-	}
-	if err != nil {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not install Talos on control plane node "+target.name))
-		return ctrl.Result{}, fmt.Errorf("upgrading talos node %s: %w", target.name, err)
+	if err := r.Talos.Upgrade(ctx, talosconfig, target.ip, talosVersion); err != nil {
+		return ctrl.Result{}, &stepError{
+			Reason:  reasonNodeUnreachable,
+			Message: "Could not install Talos on control plane node " + target.name,
+			Err:     fmt.Errorf("upgrading talos node %s: %w", target.name, err),
+		}
 	}
 	log.Info("Installed Talos on control plane node", "machine", target.name, "version", talosVersion)
 
@@ -438,18 +423,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 	// installed, so a later pass could not tell. If the reboot fails, the next
 	// pass installs again and retries it.
 	// TODO: check
-	err = r.Talos.Reboot(ctx, talosconfig, target.ip)
-	if e, ok := errors.AsType[*RetryError](err); ok {
-		statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
-		return ctrl.Result{RequeueAfter: e.RetryAfter}, nil
-	}
-	if e, ok := errors.AsType[*RejectedError](err); ok {
-		statusPatch.SetCondition(fatalCondition(e.Message))
-		return ctrl.Result{}, reconcile.TerminalError(e)
-	}
-	if err != nil {
-		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not reboot control plane node "+target.name))
-		return ctrl.Result{}, fmt.Errorf("rebooting talos node %s: %w", target.name, err)
+	if err := r.Talos.Reboot(ctx, talosconfig, target.ip); err != nil {
+		return ctrl.Result{}, &stepError{
+			Reason:  reasonNodeUnreachable,
+			Message: "Could not reboot control plane node " + target.name,
+			Err:     fmt.Errorf("rebooting talos node %s: %w", target.name, err),
+		}
 	}
 
 	log.Info("Rebooted control plane node into new Talos version", "machine", target.name, "version", talosVersion)
@@ -474,6 +453,27 @@ func upgradingCondition(reason, message string) *metav1.Condition {
 // fatalCondition reports that reconciling stops until the spec changes.
 func fatalCondition(message string) *metav1.Condition {
 	return &metav1.Condition{Type: conditionReady, Status: metav1.ConditionFalse, Reason: conditionReadyReasonError, Message: message}
+}
+
+// errorResult sets the condition for an error from a reconcile step and
+// returns what controller-runtime should do with it. It is the only place the
+// upgrade phase checks for RetryError and RejectedError.
+func errorResult(statusPatch *kcStatusPatch, err error) (ctrl.Result, error) {
+	if e, ok := errors.AsType[*RejectedError](err); ok {
+		statusPatch.SetCondition(fatalCondition(e.Message))
+		return ctrl.Result{}, reconcile.TerminalError(err)
+	}
+	step, ok := errors.AsType[*stepError](err)
+	if !ok {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not upgrade the cluster"))
+		return ctrl.Result{}, err
+	}
+	if e, ok := errors.AsType[*RetryError](err); ok {
+		statusPatch.SetCondition(upgradingCondition(step.Reason, e.Message))
+		return ctrl.Result{RequeueAfter: e.RetryAfter}, nil
+	}
+	statusPatch.SetCondition(upgradingCondition(reasonTransientError, step.Message))
+	return ctrl.Result{}, err
 }
 
 func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster) (ctrl.Result, error) {

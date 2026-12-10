@@ -37,3 +37,17 @@ func (e *RejectedError) Error() string {
 }
 
 func (e *RejectedError) Unwrap() error { return e.Err }
+
+// stepError records how a failed reconcile step is reported in status, so the
+// phase can return one error and errorResult can handle it in one place.
+type stepError struct {
+	// Reason is the condition reason when the wrapped error is a *RetryError.
+	Reason string
+	// Message is safe to show in status conditions for unexpected errors.
+	Message string
+	Err     error
+}
+
+func (e *stepError) Error() string { return e.Err.Error() }
+
+func (e *stepError) Unwrap() error { return e.Err }

@@ -85,21 +85,37 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 }
 ```
 
-## Error handling at call sites
+## Error handling: once per phase
 
-Check adapter errors inline with `errors.AsType[*RetryError](err)` and
-`errors.AsType[*RejectedError](err)`. Never match error strings or gRPC status
-codes in the reconciler.
+Call sites check `err != nil` once and return a `*stepError` that says how
+the failure is reported: `Reason` is the condition reason if the adapter asks
+to retry, `Message` the fixed human text for an unexpected error, and `Err` the
+wrapped error with operation and target.
 
-Each call site spells out its condition and its `return`. Don't wrap
-"set condition, then return" in helpers that obscure control flow:
+```go
+drained, err := r.Workload.Drain(ctx, kubeconfig, target.name)
+if err != nil {
+	return ctrl.Result{}, &stepError{
+		Reason:  reasonWorkloadUnreachable,
+		Message: "Could not drain control plane node " + target.name,
+		Err:     fmt.Errorf("draining node %s: %w", target.name, err),
+	}
+}
+```
+
+The phase boundary passes the error to `errorResult`, the only place that
+checks for `*RetryError` and `*RejectedError`. Never match error strings or
+gRPC status codes in the reconciler.
 
 - `*RejectedError` -> `FatalError` condition (message from `e.Message`),
-  `return ctrl.Result{}, reconcile.TerminalError(e)`.
-- `*RetryError` -> `TransientError` or phase `Pending` condition,
+  `return ctrl.Result{}, reconcile.TerminalError(err)`.
+- `*RetryError` -> `step.Reason` with `e.Message`,
   `return ctrl.Result{RequeueAfter: e.RetryAfter}, nil`.
-- other `error` -> `TransientError` condition (fixed human message, never
+- other `error` -> `TransientError` condition with `step.Message` (never
   `err.Error()`), `return ctrl.Result{}, err`.
+
+Waiting is not an error: a step that waits on progress (pods left to drain, a
+node not ready) sets its condition and returns `RequeueAfter` at the call site.
 
 ## Spec values
 

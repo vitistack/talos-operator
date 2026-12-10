@@ -197,8 +197,10 @@ Rules that are easy to miss:
   typed `.Status`.
 - **Never sleep or poll inside `Reconcile`.** Perform at most one state-mutating
   external action per pass and return `ctrl.Result{RequeueAfter: d}, nil`.
-- Each error branch spells out its condition and `return` at the call site;
-  no helpers that hide what is returned.
+- Handle errors once per phase: a step that fails returns a `*stepError`
+  (condition reason and message, wrapped error), and `errorResult` turns it
+  into the condition and `ctrl.Result`. Waiting branches still set their
+  condition and `return` at the call site.
 - Trust CRD validation: compare spec values exactly, no trimming or
   case-folding. Normalise external API values only in the adapters.
 - Status is written only by the single deferred `statusPatch.Apply`. The patch
