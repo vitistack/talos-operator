@@ -111,6 +111,18 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	"$(GOLANGCI_LINT)" config verify
 
+.PHONY: talos-local-up
+talos-local-up: ## Create a local Talos QEMU cluster for upgrade experiments (needs sudo; see test/local/README.md).
+	test/local/talos-local.sh up
+
+.PHONY: talos-local-status
+talos-local-status: ## Show versions, machine stages, etcd and nodes of the local Talos cluster.
+	test/local/talos-local.sh status
+
+.PHONY: talos-local-down
+talos-local-down: ## Destroy the local Talos QEMU cluster.
+	test/local/talos-local.sh down
+
 ##@ Build
 
 .PHONY: build

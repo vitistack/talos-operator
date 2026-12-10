@@ -1,0 +1,103 @@
+# Local real-Talos rig and Talos adapter plan
+
+## Goal
+
+Iterate on v2's upgrade phase against real Talos nodes in minutes, without
+vitistack or KubeVirt provisioning. Then implement `internal/talos` test-first,
+grounded in observed Talos behaviour.
+
+## Why this works
+
+The control-plane upgrade phase reads only these from the management cluster:
+`KubernetesCluster`, `Machine`s (labels `vitistack.io/clusterid`,
+`vitistack.io/node-role`, `status.publicIPAddresses[0]`), and Secret
+`talosconfig-<clusterId>`. All three can be seeded by hand; the Talos nodes
+are real.
+
+## Components
+
+| Part | Tool | Notes |
+| --- | --- | --- |
+| Talos nodes | `sudo talosctl cluster create qemu` | Linux/KVM or Apple Silicon (HVF, vmnet). Docker can't upgrade. |
+| Management cluster | Kind (`KIND_EXPERIMENTAL_PROVIDER=nerdctl` works) | Only CRDs and seeded objects. |
+| CRDs | `make install-vitistack-crds` | Uses `go.work`, so a local `common` with `talosVersion` works. |
+| Operator | `make run` on host | Host reaches the QEMU bridge / vmnet directly. |
+| Image cache | local registry mirror (`--registry-mirror`) | Fast recreate and upgrade. |
+
+## Steps
+
+### 1. Rig (script + Make targets)
+
+- Talos nodes: done in `test/local/` (`talos-local.sh up|down|status|env`,
+  `make talos-local-up|status|down`). The README there has the manual upgrade
+  procedure and experiments.
+- Still to do: Kind management cluster, `make install-vitistack-crds`, and
+  `seed`: namespace, `KubernetesCluster` (provider `talos`, fixed `clusterId`),
+  one `Machine` per node with labels, `status.publicIPAddresses` patched via
+  `--subresource=status`, and Secret `talosconfig-<clusterId>` holding the
+  QEMU cluster's talosconfig.
+- Optional: a registry mirror container (nerdctl) to pre-pull installer images.
+
+### 2. Experiments with `talosctl` only (before writing adapter code)
+
+Procedure: `test/local/README.md`. Write the findings down. They decide adapter
+mappings and pin fakes to reality.
+
+Talos v1.14.7 source shows two upgrade APIs:
+
+- `LifecycleService.Upgrade` (Talos > 1.13.0-alpha.2, current) only installs to
+  disk. It has **no etcd check**. The client cordons, drains, reboots, and uncordons.
+  A concurrent call returns `FailedPrecondition`.
+- `MachineService.Upgrade` (legacy, removed in Talos 1.18) checks etcd quorum
+  under a lock, then runs install, cordon/drain, and reboot on the node in the background.
+
+Building on the new API makes the operator own the etcd safety gate, drain, reboot,
+and uncordon (Talos's own `talosctl` does the same, using `nodedrain`). That
+changes `TalosUpgrader` and the phase's steps per node. Decide after the experiments.
+
+- Time from `Upgrade` RPC return until `MachineStatus` stage leaves `running`
+  (the window behind `TestHandleUpdateNeverUpgradesTwoNodes`).
+- Full stage/ready sequence during an upgrade, and what the Version API returns
+  while rebooting.
+- A second `Upgrade` call while one is running: what error and code?
+- `Upgrade` on a control plane while another control plane is down: the exact
+  error from the etcd pre-check.
+- Etcd leader before, during, and after upgrading a follower and the leader.
+- Error/code when the node is unreachable (powered off) and during reboot.
+
+### 3. Talos adapter (`internal/talos`), test-first
+
+Per the `talos-adapters` skill: a stateless `*talos.Client`, with talosconfig
+and node IP per call, a per-call timeout, and the client closed every call.
+
+- `Node`: MachineStatus (COSI `runtime.MachineStatus`) + Version → `NodeInfo`.
+- `EtcdLeader`: etcd status across the control-plane IPs → leader IP.
+- `Upgrade`: installer image from config + version; map errors
+  (Unavailable/DeadlineExceeded → `RetryError`; FailedPrecondition and
+  InvalidArgument → `RejectedError`; etcd pre-check failure → wrapped error).
+- Unit tests: error mapping and the proto-to-`NodeInfo` mapping with an
+  in-process gRPC fake (bufconn) whose responses copy what step 2 recorded.
+- Wire it in `cmd/main.go`.
+
+### 4. Desired version source for local runs
+
+Add `spec.cluster.talosVersion` in the local `common` checkout only (not
+pushed), regenerate its CRDs, and replace the Reconcile TODO. Proposal for
+colleagues is in `docs/crd-changes.md`.
+
+### 5. Live run and envtest
+
+- Run the rig: upgrade from `$FROM` to the target; watch conditions and nodes.
+- Turn findings into unit cases and an envtest spec with fakes.
+- Later: the same rig as an opt-in `test/e2e` suite (build tag); CI needs a
+  runner with KVM.
+
+## Open decisions
+
+- Installer image for `Upgrade`: Image Factory URL + schematic from operator
+  config, per cluster, or from v1's `vmInstallImage.<provider>` / pinned
+  schematic? Affects the adapter config and v1 compatibility.
+- New `LifecycleService` API (operator drains, reboots, and checks etcd) or the
+  legacy `MachineService` API (removed in Talos 1.18)?
+- `status.upgrade` (`docs/crd-changes.md` item 2) is needed to fix the red test.
+- Interface method `ApplyMaintenanceConfig` has no caller yet (worker phase).
