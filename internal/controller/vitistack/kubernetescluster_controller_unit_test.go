@@ -28,8 +28,12 @@ const (
 	oldTalosVersion  = "v1.13.5"
 )
 
-// Control plane node IPs used by controlPlanes.
+// Control plane machine names and node IPs used by controlPlanes.
 const (
+	cp0 = "cp-0"
+	cp1 = "cp-1"
+	cp2 = "cp-2"
+
 	cp0IP = "10.0.0.0"
 	cp1IP = "10.0.0.1"
 	cp2IP = "10.0.0.2"
@@ -70,6 +74,19 @@ func (f *fakeTalos) EtcdLeader(context.Context, []byte, []string) (string, error
 	return f.leader, f.leaderErr
 }
 
+type fakeWorkload struct {
+	// podsLeft makes Drain report that the node still has pods to evict.
+	podsLeft bool
+	drainErr error
+
+	drained []string
+}
+
+func (f *fakeWorkload) Drain(_ context.Context, _ []byte, nodeName string) (bool, error) {
+	f.drained = append(f.drained, nodeName)
+	return !f.podsLeft, f.drainErr
+}
+
 func testCtx(t *testing.T) context.Context {
 	return logr.NewContext(t.Context(), logr.Discard())
 }
@@ -98,7 +115,10 @@ func testCluster() *vitistackv1alpha1.KubernetesCluster {
 func talosconfigSecret() *corev1.Secret {
 	return &corev1.Secret{
 		Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
-		Data: map[string][]byte{talosconfigKey: []byte("talosconfig")},
+		Data: map[string][]byte{
+			talosconfigKey: []byte("talosconfig"),
+			kubeconfigKey:  []byte("kubeconfig"),
+		},
 	}
 }
 
@@ -120,9 +140,9 @@ func machine(name, role, ip string) *vitistackv1alpha1.Machine {
 func controlPlanes() []client.Object {
 	return []client.Object{
 		talosconfigSecret(),
-		machine("cp-2", controlPlaneRole, cp2IP),
-		machine("cp-0", controlPlaneRole, cp0IP),
-		machine("cp-1", controlPlaneRole, cp1IP),
+		machine(cp2, controlPlaneRole, cp2IP),
+		machine(cp0, controlPlaneRole, cp0IP),
+		machine(cp1, controlPlaneRole, cp1IP),
 		machine("worker-0", "worker", "10.0.1.0"),
 	}
 }
@@ -137,15 +157,17 @@ func TestHandleUpdate(t *testing.T) {
 	errBoom := errors.New("boom")
 
 	tests := []struct {
-		name  string
-		talos *fakeTalos
-		objs  []client.Object
-		funcs interceptor.Funcs
+		name     string
+		talos    *fakeTalos
+		workload *fakeWorkload
+		objs     []client.Object
+		funcs    interceptor.Funcs
 
 		wantResult      ctrl.Result
 		wantErr         error
 		wantCondition   string
 		wantReason      string
+		wantDrained     []string
 		wantUpgraded    []string
 		wantLeaderCalls int
 	}{
@@ -202,7 +224,7 @@ func TestHandleUpdate(t *testing.T) {
 			talos: &fakeTalos{},
 			objs: []client.Object{
 				talosconfigSecret(),
-				machine("cp-0", controlPlaneRole, ""),
+				machine(cp0, controlPlaneRole, ""),
 			},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
@@ -255,6 +277,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonUpgradingControlPlane,
+			wantDrained:   []string{cp2},
 			wantUpgraded:  []string{cp2IP},
 		},
 		{
@@ -271,6 +294,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:   conditionTalosUpgrading,
 			wantReason:      reasonUpgradingControlPlane,
+			wantDrained:     []string{cp0},
 			wantUpgraded:    []string{cp0IP},
 			wantLeaderCalls: 1,
 		},
@@ -288,6 +312,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:   conditionTalosUpgrading,
 			wantReason:      reasonUpgradingControlPlane,
+			wantDrained:     []string{cp1},
 			wantUpgraded:    []string{cp1IP},
 			wantLeaderCalls: 1,
 		},
@@ -364,6 +389,77 @@ func TestHandleUpdate(t *testing.T) {
 			wantLeaderCalls: 1,
 		},
 		{
+			name: "kubeconfig missing from secret is an error",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(oldTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			objs: []client.Object{&corev1.Secret{
+				Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
+				Data: map[string][]byte{talosconfigKey: []byte("talosconfig")},
+			}},
+			wantErr:       errAny,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
+			name: "drain with pods left waits before upgrading",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(oldTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{podsLeft: true},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonDrainingNode,
+			wantDrained:   []string{cp0},
+		},
+		{
+			name: "drain unreachable requeues after its delay",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(oldTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{drainErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWorkloadUnreachable,
+			wantDrained:   []string{cp0},
+		},
+		{
+			name: "drain rejected is fatal",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(oldTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{drainErr: &RejectedError{Message: "Node cp-0 does not exist"}},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+			wantDrained:   []string{cp0},
+		},
+		{
+			name: "drain error is returned",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(oldTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{drainErr: errBoom},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+			wantDrained:   []string{cp0},
+		},
+		{
 			name: "upgrade unreachable requeues after its delay",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
@@ -377,6 +473,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonNodeUnreachable,
+			wantDrained:   []string{cp0},
 			wantUpgraded:  []string{cp0IP},
 		},
 		{
@@ -393,6 +490,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
+			wantDrained:   []string{cp0},
 			wantUpgraded:  []string{cp0IP},
 		},
 		{
@@ -409,6 +507,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
+			wantDrained:   []string{cp0},
 			wantUpgraded:  []string{cp0IP},
 		},
 	}
@@ -418,13 +517,18 @@ func TestHandleUpdate(t *testing.T) {
 			t.Parallel()
 
 			cluster := testCluster()
+			workload := tt.workload
+			if workload == nil {
+				workload = &fakeWorkload{}
+			}
 			r := &KubernetesClusterReconciler{
 				Client: fake.NewClientBuilder().
 					WithScheme(testScheme(t)).
 					WithObjects(tt.objs...).
 					WithInterceptorFuncs(tt.funcs).
 					Build(),
-				Talos: tt.talos,
+				Talos:    tt.talos,
+				Workload: workload,
 			}
 			statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
 			if err != nil {
@@ -449,6 +553,9 @@ func TestHandleUpdate(t *testing.T) {
 			} else if cond.Reason != tt.wantReason {
 				t.Errorf("condition %s reason = %q, want %q", tt.wantCondition, cond.Reason, tt.wantReason)
 			}
+			if !slices.Equal(workload.drained, tt.wantDrained) {
+				t.Errorf("drained = %v, want %v", workload.drained, tt.wantDrained)
+			}
 			if !slices.Equal(tt.talos.upgraded, tt.wantUpgraded) {
 				t.Errorf("upgraded = %v, want %v", tt.talos.upgraded, tt.wantUpgraded)
 			}
@@ -459,9 +566,10 @@ func TestHandleUpdate(t *testing.T) {
 	}
 }
 
-// Talos runs the upgrade sequence in the background after Upgrade returns, so
-// the next pass can still see the node Running, Ready, and on the old version.
-// A change of etcd leader in that window must not start a second upgrade.
+// The node keeps running the old version while it drains and while Talos
+// installs the new one, so the next pass can still see it Running, Ready, and
+// on the old version. A change of etcd leader in that window must not drain or
+// upgrade a second node.
 func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 	t.Parallel()
 
@@ -473,9 +581,11 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 		},
 		leader: cp2IP,
 	}
+	workload := &fakeWorkload{}
 	r := &KubernetesClusterReconciler{
-		Client: fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(controlPlanes()...).Build(),
-		Talos:  talos,
+		Client:   fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(controlPlanes()...).Build(),
+		Talos:    talos,
+		Workload: workload,
 	}
 
 	for _, leader := range []string{cp2IP, cp0IP} {
@@ -492,6 +602,9 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 
 	if got := slices.Compact(slices.Sorted(slices.Values(talos.upgraded))); len(got) > 1 {
 		t.Errorf("upgraded nodes = %v, want at most one node", got)
+	}
+	if got := slices.Compact(slices.Sorted(slices.Values(workload.drained))); len(got) > 1 {
+		t.Errorf("drained nodes = %v, want at most one node", got)
 	}
 }
 

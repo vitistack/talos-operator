@@ -49,6 +49,9 @@ const (
 const (
 	controlPlaneRole = "control-plane"
 	talosconfigKey   = "talosconfig"
+	// kubeconfigKey is the workload cluster's kubeconfig in the same Secret,
+	// under the key v1 writes.
+	kubeconfigKey = "kube.config"
 
 	conditionTalosUpgrading = "TalosUpgrading"
 
@@ -56,6 +59,8 @@ const (
 	reasonWaitingForNodes       = "WaitingForNodes"
 	reasonUpgradingControlPlane = "UpgradingControlPlane"
 	reasonNodeUnreachable       = "NodeUnreachable"
+	reasonDrainingNode          = "DrainingNode"
+	reasonWorkloadUnreachable   = "WorkloadUnreachable"
 	reasonTransientError        = "TransientError"
 	reasonUpgradeCompleted      = "Completed"
 )
@@ -76,12 +81,26 @@ type TalosUpgrader interface {
 	ApplyMaintenanceConfig(ctx context.Context, nodeIP string, machineConfig []byte) error
 
 	// Upgrade starts an in-place upgrade of the node to talosVersion and returns
-	// once Talos has accepted it. Talos checks etcd health and cordons and
-	// drains the node itself; progress is observed through Node.
+	// once Talos has accepted it; progress is observed through Node. Talos
+	// neither checks etcd health nor drains the node: the caller does.
 	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
 
 	// EtcdLeader returns the IP of the control plane node that leads etcd.
 	EtcdLeader(ctx context.Context, talosconfig []byte, controlPlaneIPs []string) (string, error)
+}
+
+// WorkloadClient is what the reconciler needs from the workload cluster's
+// Kubernetes API. The kubeconfig is passed per call so one implementation
+// serves every cluster.
+//
+// An unreachable API returns *RetryError; requests that can never succeed
+// return *RejectedError.
+type WorkloadClient interface {
+	// Drain cordons the node and evicts its pods through the Eviction API, so
+	// PodDisruptionBudgets are respected. It never deletes pods directly and
+	// never waits: it reports true once the node is cordoned and has no pods
+	// left to evict, and false while evictions are pending or blocked.
+	Drain(ctx context.Context, kubeconfig []byte, nodeName string) (bool, error)
 }
 
 // NodeInfo is the observed state of one Talos node.
@@ -112,7 +131,8 @@ type KubernetesClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
-	Talos TalosUpgrader
+	Talos    TalosUpgrader
+	Workload WorkloadClient
 
 	// Config for poll interval
 	Config ControllerConfig
@@ -193,6 +213,8 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 // handleUpdate rolls the cluster to talosVersion: control planes in place
 // first, then workers.
 func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
+	// get talosconfig from secret for communication with the talos cluster
+	// TODO: set prefix as const or configurable via env
 	var secret corev1.Secret
 	key := client.ObjectKey{Namespace: kubernetesCluster.Namespace, Name: "talosconfig-" + kubernetesCluster.Spec.Cluster.ClusterId}
 	err := r.Get(ctx, key, &secret)
@@ -209,8 +231,14 @@ func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernet
 		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "The cluster's talosconfig Secret has no talosconfig"))
 		return ctrl.Result{}, fmt.Errorf("secret %s has no %s key", key.Name, talosconfigKey)
 	}
+	kubeconfig, ok := secret.Data[kubeconfigKey]
+	if !ok {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "The cluster's talosconfig Secret has no kubeconfig"))
+		return ctrl.Result{}, fmt.Errorf("secret %s has no %s key", key.Name, kubeconfigKey)
+	}
 
-	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, talosVersion)
+	// upgrade control planes in place
+	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, talosVersion)
 	if err != nil || !done {
 		return res, err
 	}
@@ -227,6 +255,7 @@ func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernet
 }
 
 // controlPlaneNode is a control plane Machine and the IP its Talos API listens on.
+// TODO: is cpvip the correct terminology here
 type controlPlaneNode struct {
 	name string
 	ip   string
@@ -234,10 +263,10 @@ type controlPlaneNode struct {
 
 // upgradeControlPlanes upgrades one control plane node per pass, in place and
 // in name order, with the etcd leader last. It waits until every control plane
-// is running and ready before starting the next one. Talos validates etcd
-// health and cordons and drains the node itself. It reports done when every
-// control plane runs talosVersion.
-func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig []byte, talosVersion string) (bool, ctrl.Result, error) {
+// is running and ready before starting the next one, and drains the node
+// before upgrading it: since Talos 1.13 the upgrade API neither checks etcd
+// nor drains. It reports done when every control plane runs talosVersion.
+func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig, kubeconfig []byte, talosVersion string) (bool, ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 
 	var machines vitistackv1alpha1.MachineList
@@ -316,7 +345,26 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		}
 	}
 
-	err := r.Talos.Upgrade(ctx, talosconfig, target.ip, talosVersion)
+	// The Kubernetes Node is named after its Machine, as in v1.
+	drained, err := r.Workload.Drain(ctx, kubeconfig, target.name)
+	if e, ok := errors.AsType[*RetryError](err); ok {
+		statusPatch.SetCondition(upgradingCondition(reasonWorkloadUnreachable, e.Message))
+		return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
+	}
+	if e, ok := errors.AsType[*RejectedError](err); ok {
+		statusPatch.SetCondition(fatalCondition(e.Message))
+		return false, ctrl.Result{}, reconcile.TerminalError(e)
+	}
+	if err != nil {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not drain control plane node "+target.name))
+		return false, ctrl.Result{}, fmt.Errorf("draining node %s: %w", target.name, err)
+	}
+	if !drained {
+		statusPatch.SetCondition(upgradingCondition(reasonDrainingNode, "Draining control plane node "+target.name+" before upgrading it"))
+		return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+	}
+
+	err = r.Talos.Upgrade(ctx, talosconfig, target.ip, talosVersion)
 	if e, ok := errors.AsType[*RetryError](err); ok {
 		statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
 		return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
@@ -330,6 +378,8 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		return false, ctrl.Result{}, fmt.Errorf("upgrading talos node %s: %w", target.name, err)
 	}
 
+	// TODO: reboot the node once Talos has installed the new version, and
+	// uncordon it once it is back and ready; since Talos 1.13 the caller does both.
 	log.Info("Started Talos upgrade of control plane node", "machine", target.name, "version", talosVersion)
 	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Upgrading control plane node "+target.name+" to Talos "+talosVersion))
 	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
