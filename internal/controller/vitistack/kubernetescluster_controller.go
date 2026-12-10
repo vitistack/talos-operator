@@ -36,6 +36,15 @@ const (
 	requeueStatusConflict = 1 * time.Second
 )
 
+type TalosUpgrader interface {
+	// capabilities:
+	// observe node: version, schematic (image), stage (maintenance, running, upgrading, rebooting)
+	// observe etcd: member health, quorum, leader
+	// upgrade node in place
+	// configure node in maint mode with worker config
+	// wipe old node
+}
+
 // KubernetesClusterReconciler reconciles a KubernetesCluster object
 type KubernetesClusterReconciler struct {
 	client.Client
@@ -45,7 +54,7 @@ type KubernetesClusterReconciler struct {
 	Config ControllerConfig
 }
 
-// kcStatusPatch collects the status fields of a NetworkNamespace for patching. It is a type alias to avoid repeating the long type name.
+// kcStatusPatch collects the status fields of a KubernetesCluster for patching. It is a type alias to avoid repeating the long type name.
 type kcStatusPatch = statusapply.Patch[*vitistackv1alpha1ac.KubernetesClusterStatusApplyConfiguration]
 
 // SetupWithManager sets up the controller with the Manager.
@@ -108,6 +117,34 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	// TODO(user): your logic here
+
+	// TODO: set talos version in CRD spec
+
+	// TODO: some kind of check to see if we need to update
+	// if wanted version != running version
+
+	return ctrl.Result{}, nil
+}
+
+func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster) (ctrl.Result, error) {
+	// phase A: prereqs for updates and control-planes (in-place)
+	// 0. check no update already in progress
+	// 1. pick cp to update, leader goes last
+	// 		x. etcd full quorum and healthy, all cps healthy/ready (TALOS HANDLES THIS)
+	// 2. issue update command to talos
+	// 3. requeue/recheck until updated and ready
+	// 4. repeat until cps converged
+	//
+	// phase B: workers/node pools (surge-and-replace)
+	// 0. phase A is done, cluster is healthy
+	// 1. create a replacement machine with new spec, if no capacity: block and set "no capacity" condition
+	// 2. boot new machine in maint mode, apply spec, join cluster, wait for ready
+	// 3. cordon and drain first node to be upgraded, wait for pods to get evicted
+	// 4. delete k8s node, talos node, delete machine
+	// 5. repeat until workers converged
+	//
+	// phase A + B done:
+	// set upgrading=false, ready=true
 
 	return ctrl.Result{}, nil
 }
