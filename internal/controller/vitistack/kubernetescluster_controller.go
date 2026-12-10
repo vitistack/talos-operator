@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/vitistack/common/pkg/operator/finalizers/v2"
+	"github.com/vitistack/common/pkg/operator/statusapply"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -43,6 +44,9 @@ type KubernetesClusterReconciler struct {
 	// Config for poll interval
 	Config ControllerConfig
 }
+
+// kcStatusPatch collects the status fields of a NetworkNamespace for patching. It is a type alias to avoid repeating the long type name.
+type kcStatusPatch = statusapply.Patch[*vitistackv1alpha1ac.KubernetesClusterStatusApplyConfiguration]
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -77,11 +81,11 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if kubernetesCluster.Spec.Cluster.Provider != "talos" {
 		return ctrl.Result{}, nil
 	}
+
 	statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(&kubernetesCluster, string(StatusFieldOwner))
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-
 	defer func() {
 		if uerr := statusPatch.Apply(ctx, r.Client, StatusFieldOwner, client.ForceOwnership); client.IgnoreNotFound(uerr) != nil {
 			if apierrors.IsConflict(uerr) {
@@ -108,7 +112,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	return ctrl.Result{}, nil
 }
 
-func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch vitistackv1alpha1ac.KubernetesClusterStatusUpdater) (ctrl.Result, error) {
+func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch) (ctrl.Result, error) {
 	// TODO(user): add deletion logic here
 	return ctrl.Result{}, nil
 }
