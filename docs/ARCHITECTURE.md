@@ -66,8 +66,10 @@ coupling.
 7. **One unified upgrade & drift model, built on Talos.** Compare the desired
    version (first iteration: the cluster's single `talosVersion`) against
    observed nodes and change **one node at a time**, requeueing until settled.
-   Control planes are upgraded in place with the Talos upgrade API, which
-   already validates etcd health and quorum, cordons, drains, and uncordons.
+   Control planes are upgraded in place. Since Talos 1.13 the upgrade API only
+   installs, so the reconciler waits until every control plane is ready (etcd
+   included), then drains the node through `WorkloadClient` (PDBs respected),
+   installs, reboots, and uncordons it once it is back.
    Workers are surged and replaced: the new node installs the desired version
    from its machine config, and the old node is drained through
    `WorkloadClient` (PDBs are waited on, never forced). Don't reimplement what

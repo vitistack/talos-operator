@@ -48,9 +48,11 @@ type fakeTalos struct {
 	leader     string
 	leaderErr  error
 	upgradeErr error
+	rebootErr  error
 
 	leaderCalls int
 	upgraded    []string
+	rebooted    []string
 }
 
 func (f *fakeTalos) Node(_ context.Context, _ []byte, nodeIP string) (NodeInfo, error) {
@@ -69,6 +71,11 @@ func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, nodeIP, _ string) error
 	return f.upgradeErr
 }
 
+func (f *fakeTalos) Reboot(_ context.Context, _ []byte, nodeIP string) error {
+	f.rebooted = append(f.rebooted, nodeIP)
+	return f.rebootErr
+}
+
 func (f *fakeTalos) EtcdLeader(context.Context, []byte, []string) (string, error) {
 	f.leaderCalls++
 	return f.leader, f.leaderErr
@@ -78,13 +85,29 @@ type fakeWorkload struct {
 	// podsLeft makes Drain report that the node still has pods to evict.
 	podsLeft bool
 	drainErr error
+	// cordoned holds the nodes Drain cordoned that are still unschedulable.
+	cordoned    map[string]bool
+	uncordonErr error
 
-	drained []string
+	drained    []string
+	uncordoned []string
 }
 
 func (f *fakeWorkload) Drain(_ context.Context, _ []byte, nodeName string) (bool, error) {
 	f.drained = append(f.drained, nodeName)
 	return !f.podsLeft, f.drainErr
+}
+
+func (f *fakeWorkload) Uncordon(_ context.Context, _ []byte, nodeName string) (bool, error) {
+	if f.uncordonErr != nil {
+		return false, f.uncordonErr
+	}
+	if !f.cordoned[nodeName] {
+		return false, nil
+	}
+	delete(f.cordoned, nodeName)
+	f.uncordoned = append(f.uncordoned, nodeName)
+	return true, nil
 }
 
 func testCtx(t *testing.T) context.Context {
@@ -169,6 +192,8 @@ func TestHandleUpdate(t *testing.T) {
 		wantReason      string
 		wantDrained     []string
 		wantUpgraded    []string
+		wantRebooted    []string
+		wantUncordoned  []string
 		wantLeaderCalls int
 	}{
 		{
@@ -279,6 +304,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp2},
 			wantUpgraded:  []string{cp2IP},
+			wantRebooted:  []string{cp2IP},
 		},
 		{
 			name: "first pending control plane by name is upgraded",
@@ -296,6 +322,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:      reasonUpgradingControlPlane,
 			wantDrained:     []string{cp0},
 			wantUpgraded:    []string{cp0IP},
+			wantRebooted:    []string{cp0IP},
 			wantLeaderCalls: 1,
 		},
 		{
@@ -314,6 +341,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:      reasonUpgradingControlPlane,
 			wantDrained:     []string{cp1},
 			wantUpgraded:    []string{cp1IP},
+			wantRebooted:    []string{cp1IP},
 			wantLeaderCalls: 1,
 		},
 		{
@@ -460,6 +488,130 @@ func TestHandleUpdate(t *testing.T) {
 			wantDrained:   []string{cp0},
 		},
 		{
+			name: "reboot unreachable requeues after its delay",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(testTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				rebootErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
+			},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonNodeUnreachable,
+			wantDrained:   []string{cp0},
+			wantUpgraded:  []string{cp0IP},
+			wantRebooted:  []string{cp0IP},
+		},
+		{
+			name: "reboot rejected is fatal",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(testTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				rebootErr: &RejectedError{Message: "Reboot is not supported"},
+			},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+			wantDrained:   []string{cp0},
+			wantUpgraded:  []string{cp0IP},
+			wantRebooted:  []string{cp0IP},
+		},
+		{
+			name: "reboot error is returned",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(testTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				rebootErr: errBoom,
+			},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+			wantDrained:   []string{cp0},
+			wantUpgraded:  []string{cp0IP},
+			wantRebooted:  []string{cp0IP},
+		},
+		{
+			name: "upgraded control plane is uncordoned before the next is drained",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(testTalosVersion),
+					cp1IP: running(oldTalosVersion),
+					cp2IP: running(oldTalosVersion),
+				},
+				leader: cp2IP,
+			},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp0: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionTalosUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp0},
+		},
+		{
+			name: "last upgraded control plane is uncordoned before completing",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp2: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionTalosUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp2},
+		},
+		{
+			name: "uncordon unreachable requeues after its delay",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{uncordonErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWorkloadUnreachable,
+		},
+		{
+			name: "uncordon rejected is fatal",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{uncordonErr: &RejectedError{Message: "Node cp-0 does not exist"}},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+		},
+		{
+			name: "uncordon error is returned",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			workload:      &fakeWorkload{uncordonErr: errBoom},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
 			name: "upgrade unreachable requeues after its delay",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
@@ -558,6 +710,12 @@ func TestHandleUpdate(t *testing.T) {
 			}
 			if !slices.Equal(tt.talos.upgraded, tt.wantUpgraded) {
 				t.Errorf("upgraded = %v, want %v", tt.talos.upgraded, tt.wantUpgraded)
+			}
+			if !slices.Equal(tt.talos.rebooted, tt.wantRebooted) {
+				t.Errorf("rebooted = %v, want %v", tt.talos.rebooted, tt.wantRebooted)
+			}
+			if !slices.Equal(workload.uncordoned, tt.wantUncordoned) {
+				t.Errorf("uncordoned = %v, want %v", workload.uncordoned, tt.wantUncordoned)
 			}
 			if tt.talos.leaderCalls != tt.wantLeaderCalls {
 				t.Errorf("leader calls = %d, want %d", tt.talos.leaderCalls, tt.wantLeaderCalls)

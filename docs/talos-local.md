@@ -51,9 +51,12 @@ Talos v1.14.7 source shows two upgrade APIs:
 - `MachineService.Upgrade` (legacy, removed in Talos 1.18) checks etcd quorum
   under a lock, then runs install, cordon/drain, and reboot on the node in the background.
 
-Building on the new API makes the operator own the etcd safety gate, drain, reboot,
-and uncordon (Talos's own `talosctl` does the same, using `nodedrain`). That
-changes `TalosUpgrader` and the phase's steps per node. Decide after the experiments.
+Decided: build on the new API. The operator owns the etcd gate, drain, reboot,
+and uncordon, as `talosctl` does with `nodedrain`. `upgradeControlPlane` drains
+(`WorkloadClient.Drain`), installs (`TalosUpgrader.Upgrade`), and reboots in one
+pass; a later pass uncordons the node (`WorkloadClient.Uncordon`) once it is
+ready. The experiments should still measure the window after `Reboot` in which
+the node reports `running` on the old version.
 
 Why the check went: no upstream issue or PR discusses dropping it. It followed from
 the redesign ([siderolabs/talos#10950](https://github.com/siderolabs/talos/issues/10950),
@@ -114,7 +117,5 @@ colleagues is in `docs/crd-changes.md`.
 - Installer image for `Upgrade`: Image Factory URL + schematic from operator
   config, per cluster, or from v1's `vmInstallImage.<provider>` / pinned
   schematic? Affects the adapter config and v1 compatibility.
-- New `LifecycleService` API (operator drains, reboots, and checks etcd) or the
-  legacy `MachineService` API (removed in Talos 1.18)?
 - `status.upgrade` (`docs/crd-changes.md` item 2) is needed to fix the red test.
 - Interface method `ApplyMaintenanceConfig` has no caller yet (worker phase).
