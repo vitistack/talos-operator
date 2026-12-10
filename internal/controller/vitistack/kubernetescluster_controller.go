@@ -36,19 +36,56 @@ const (
 	requeueStatusConflict = 1 * time.Second
 )
 
+// TalosUpgrader is what the reconciler needs from Talos to roll a cluster to a
+// new Talos version. Credentials and node IPs are passed per call so one
+// implementation serves every cluster.
+//
+// Unreachable nodes (e.g. rebooting) return *RetryError; requests Talos
+// refuses for good return *RejectedError.
 type TalosUpgrader interface {
-	// capabilities:
-	// observe node: version, schematic (image), stage (maintenance, running, upgrading, rebooting)
-	// observe etcd: member health, quorum, leader
-	// upgrade node in place
-	// configure node in maint mode with worker config
-	// wipe old node
+	// Node reports the node's lifecycle state, Talos version, and readiness.
+	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
+
+	// ApplyMaintenanceConfig applies a machine config to a node in maintenance
+	// mode. The node then installs Talos from the config's install image and
+	// reboots.
+	ApplyMaintenanceConfig(ctx context.Context, nodeIP string, machineConfig []byte) error
+
+	// Upgrade starts an in-place upgrade of the node to talosVersion and returns
+	// once Talos has accepted it. Talos checks etcd health and cordons and
+	// drains the node itself; progress is observed through Node.
+	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
 }
+
+// NodeInfo is the observed state of one Talos node.
+type NodeInfo struct {
+	State NodeState
+	// TalosVersion is normalised by the implementation, e.g. "v1.14.7".
+	TalosVersion string
+	// Ready is true when all Talos services are healthy, etcd included on
+	// control planes.
+	Ready bool
+}
+
+// NodeState is the lifecycle stage of a Talos node.
+type NodeState int
+
+// Node states. NodeStateUnknown is the zero value.
+const (
+	NodeStateUnknown NodeState = iota
+	NodeStateMaintenance
+	NodeStateBooting
+	NodeStateRunning
+	NodeStateUpgrading
+	NodeStateRebooting
+)
 
 // KubernetesClusterReconciler reconciles a KubernetesCluster object
 type KubernetesClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	Talos TalosUpgrader
 
 	// Config for poll interval
 	Config ControllerConfig
