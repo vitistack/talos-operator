@@ -17,7 +17,7 @@ internal/controller/vitistack         internal/talos      (Talos gRPC + config g
   - KubernetesClusterReconciler       internal/workload   (target K8s client-go)
   - ordered phase pipeline              - Talos machinery SDK, gRPC, mTLS
   - consumer interfaces:                - version-specific config adapters
-      TalosUpdater                      - workload K8s node/drain/label ops
+      TalosUpgrader                      - workload K8s node/drain/label ops
       ConfigBuilder                     - hides wire types & Talos/gRPC quirks
       WorkloadClient                         |
   - domain vocabulary:                       |
@@ -40,7 +40,7 @@ coupling.
 ## Core ideas
 
 1. **Interfaces belong to the consumer.** The controller package declares the
-   small interfaces it actually calls (`TalosUpdater`, `ConfigBuilder`,
+   small interfaces it actually calls (`TalosUpgrader`, `ConfigBuilder`,
    `WorkloadClient`). No `siderolabs/talos` or `client-go/kubernetes` types
    cross the boundary.
 2. **The vocabulary is types, not logic.** `NodeInfo`, `NodeState`, and

@@ -153,13 +153,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the system design.
 Layout:
 
 - `internal/controller/vitistack` owns the reconcilers and the domain vocabulary
-  they need: consumer interfaces (`TalosUpdater`, `ConfigBuilder`, `WorkloadClient`),
+  they need: consumer interfaces (`TalosUpgrader`, `ConfigBuilder`, `WorkloadClient`),
   domain types (`NodeInfo`, `NodeState`, `ClusterBundle`),
   and typed errors (`RetryError`, `RejectedError`). It must not import
   `internal/talos`, `internal/workload`, `github.com/siderolabs/talos`, or
   `k8s.io/client-go/kubernetes`.
 - `internal/talos` is the Talos gRPC and config-generation adapter. It implements
-  the controller's `TalosUpdater` and `ConfigBuilder` interfaces and depends inward
+  the controller's `TalosUpgrader` and `ConfigBuilder` interfaces and depends inward
   on the controller package's types. It must not import `client.Client` or `ctrl`.
 - `internal/workload` is the target workload Kubernetes API adapter (node
   readiness, cordon/drain, label/taint/annotation sync). It implements
@@ -178,7 +178,7 @@ working on the matching code:
 
 - `talos-reconciler`: pass shape, ordered phase pipeline, deferred server-side
   status apply, conditions, finalizers, deletion, and return values.
-- `talos-adapters`: `TalosUpdater`, `ConfigBuilder`, and `WorkloadClient`
+- `talos-adapters`: `TalosUpgrader`, `ConfigBuilder`, and `WorkloadClient`
   interfaces, `NodeState`, gRPC/Talos error mapping, and adapter testing.
 - `reconciler-tdd`: test-first workflow, table-driven unit tests with fakes,
   and the manager-driven envtest suite every controller needs.

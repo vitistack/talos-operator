@@ -62,7 +62,7 @@ func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, _, _ string) error {
 ### Reconciler under test
 
 ```go
-func newTestReconciler(t *testing.T, tc TalosUpdater, cb ConfigBuilder, wc WorkloadClient, objs ...client.Object) *KubernetesClusterReconciler {
+func newTestReconciler(t *testing.T, tc TalosUpgrader, cb ConfigBuilder, wc WorkloadClient, objs ...client.Object) *KubernetesClusterReconciler {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := v1.AddToScheme(scheme); err != nil {

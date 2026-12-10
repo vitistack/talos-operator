@@ -11,12 +11,12 @@ methods or error mappings.
 ## Where things live
 
 - The **controller package** (`internal/controller/vitistack`) owns the
-  vocabulary: consumer interfaces (`TalosUpdater`, `ConfigBuilder`,
+  vocabulary: consumer interfaces (`TalosUpgrader`, `ConfigBuilder`,
   `WorkloadClient`), domain types (`NodeInfo`, `NodeState`, `ClusterBundle`),
   and typed errors (`RetryError`, `RejectedError`).
   It never imports `internal/talos`, `internal/workload`,
   `github.com/siderolabs/talos`, or `k8s.io/client-go/kubernetes`.
-- **`internal/talos`** implements `TalosUpdater` and `ConfigBuilder`, importing
+- **`internal/talos`** implements `TalosUpgrader` and `ConfigBuilder`, importing
   the controller package's types (dependency points inward). It never imports
   `client.Client` or `ctrl`.
 - **`internal/workload`** implements `WorkloadClient`, importing the controller

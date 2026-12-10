@@ -12,7 +12,7 @@ this skill turns it and the Go style guides into rules you can check.
 
 1. Read `docs/ARCHITECTURE.md` and the skill for the code you touch
    (`talos-reconciler`, `talos-adapters`, `reconciler-tdd`).
-2. Search for existing vocabulary before inventing names: `TalosUpdater`,
+2. Search for existing vocabulary before inventing names: `TalosUpgrader`,
    `ConfigBuilder`, `WorkloadClient`, `NodeInfo`, `NodeState`, `RetryError`,
    `RejectedError`. Extend these; don't add parallel types.
 3. Name the consumer. If no code calls it yet, don't design it.
@@ -27,11 +27,11 @@ this skill turns it and the Go style guides into rules you can check.
 - No interface without a consumer that needs a second implementation (a test fake
   counts). Don't create an interface "for mocking later".
 - Implementers return concrete types: `func NewClient(cfg Config) *Client`, never
-  `func NewClient(...) TalosUpdater`.
+  `func NewClient(...) TalosUpgrader`.
 - Signatures use domain types from the controller package. No
   `siderolabs/talos`, gRPC, protobuf, or `client-go/kubernetes` types cross the
   boundary.
-- Name by role, not as an abstraction: `TalosUpdater`, `ConfigBuilder`. No `I`
+- Name by role, not as an abstraction: `TalosUpgrader`, `ConfigBuilder`. No `I`
   prefix, no `Interface`, `Impl`, or `Abstract`.
 
 ## Construction and dependencies
@@ -102,7 +102,7 @@ control-plane upgrade, so there is no `EtcdHealth` method to duplicate it:
 
 ```go
 // internal/controller/vitistack
-type TalosUpdater interface {
+type TalosUpgrader interface {
 	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
 	ApplyMaintenanceConfig(ctx context.Context, nodeIP string, machineConfig []byte) error
 	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
