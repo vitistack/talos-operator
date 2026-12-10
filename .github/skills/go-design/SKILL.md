@@ -12,10 +12,9 @@ this skill turns it and the Go style guides into rules you can check.
 
 1. Read `docs/ARCHITECTURE.md` and the skill for the code you touch
    (`talos-reconciler`, `talos-adapters`, `reconciler-tdd`).
-2. Search for existing vocabulary before inventing names: `TalosClient`,
-   `ConfigBuilder`, `WorkloadClient`, `NodeInfo`, `NodeState`, `EtcdHealth`,
-   `UpgradePlan`, `RetryError`, `RejectedError`. Extend these; don't add parallel
-   types.
+2. Search for existing vocabulary before inventing names: `TalosUpdater`,
+   `ConfigBuilder`, `WorkloadClient`, `NodeInfo`, `NodeState`, `RetryError`,
+   `RejectedError`. Extend these; don't add parallel types.
 3. Name the consumer. If no code calls it yet, don't design it.
 
 ## Interfaces
@@ -28,11 +27,11 @@ this skill turns it and the Go style guides into rules you can check.
 - No interface without a consumer that needs a second implementation (a test fake
   counts). Don't create an interface "for mocking later".
 - Implementers return concrete types: `func NewClient(cfg Config) *Client`, never
-  `func NewClient(...) TalosClient`.
+  `func NewClient(...) TalosUpdater`.
 - Signatures use domain types from the controller package. No
   `siderolabs/talos`, gRPC, protobuf, or `client-go/kubernetes` types cross the
   boundary.
-- Name by role, not as an abstraction: `TalosClient`, `ConfigBuilder`. No `I`
+- Name by role, not as an abstraction: `TalosUpdater`, `ConfigBuilder`. No `I`
   prefix, no `Interface`, `Impl`, or `Abstract`.
 
 ## Construction and dependencies
@@ -97,16 +96,16 @@ type talosNodes interface {
 connectTalos func(ctx context.Context, c *v1alpha1.KubernetesCluster) (talosNodes, error)
 ```
 
-Right: extend the existing consumer interface with what the upgrade phase calls,
-in domain types, with credentials per call:
+Right: the consumer declares only what the upgrade phase calls, in domain
+types, with credentials per call. Talos already validates etcd before a
+control-plane upgrade, so there is no `EtcdHealth` method to duplicate it:
 
 ```go
 // internal/controller/vitistack
-type TalosClient interface {
-	NodeState(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
-	EtcdHealth(ctx context.Context, talosconfig []byte, cpIPs []string) (EtcdHealth, error)
-	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, installerImage string) (UpgradeState, error)
-	// ...existing methods
+type TalosUpdater interface {
+	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
+	ApplyMaintenanceConfig(ctx context.Context, nodeIP string, machineConfig []byte) error
+	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
 }
 ```
 

@@ -11,12 +11,12 @@ methods or error mappings.
 ## Where things live
 
 - The **controller package** (`internal/controller/vitistack`) owns the
-  vocabulary: consumer interfaces (`TalosClient`, `ConfigBuilder`,
-  `WorkloadClient`), domain types (`NodeInfo`, `NodeState`, `ClusterBundle`,
-  `EtcdHealth`, `UpgradeState`), and typed errors (`RetryError`, `RejectedError`).
+  vocabulary: consumer interfaces (`TalosUpdater`, `ConfigBuilder`,
+  `WorkloadClient`), domain types (`NodeInfo`, `NodeState`, `ClusterBundle`),
+  and typed errors (`RetryError`, `RejectedError`).
   It never imports `internal/talos`, `internal/workload`,
   `github.com/siderolabs/talos`, or `k8s.io/client-go/kubernetes`.
-- **`internal/talos`** implements `TalosClient` and `ConfigBuilder`, importing
+- **`internal/talos`** implements `TalosUpdater` and `ConfigBuilder`, importing
   the controller package's types (dependency points inward). It never imports
   `client.Client` or `ctrl`.
 - **`internal/workload`** implements `WorkloadClient`, importing the controller
@@ -28,8 +28,9 @@ Keep interfaces narrow—only the methods the reconciler actually calls.
 
 ## Statelessness & per-cluster credentials
 
-- Adapters hold only static operator configuration (RPC timeouts, default
-  installer image/schematic config, version adapter registry).
+- Adapters hold only static operator configuration (RPC timeouts, installer
+  image registry/schematic, version adapter registry). The reconciler passes a
+  Talos version; the adapter turns it into an installer image.
 - Per-cluster credentials (`talosconfig []byte` or `kubeconfig []byte`) and
   target node IPs are passed as arguments to each call.
 - Every method takes `ctx context.Context` first and applies an explicit
@@ -41,7 +42,14 @@ Keep interfaces narrow—only the methods the reconciler actually calls.
 ## Shared error & state types
 
 ```go
-type NodeState int // NodeStateUnknown, NodeStateMaintenance, NodeStateConfigured, NodeStateUpgrading
+type NodeState int // NodeStateUnknown, NodeStateMaintenance, NodeStateBooting, NodeStateRunning, NodeStateUpgrading, NodeStateRebooting
+
+// NodeInfo is what the reconciler reads about one Talos node.
+type NodeInfo struct {
+	State        NodeState
+	TalosVersion string // normalised by the adapter, e.g. "v1.14.7"
+	Ready        bool   // Talos MachineStatus ready: all services healthy, etcd included on control planes
+}
 
 // RejectedError: retrying cannot help (invalid config, unsupported version).
 type RejectedError struct {
@@ -65,11 +73,12 @@ Talos version-specific config differences stay unexported inside `internal/talos
 | Outcome | Adapter returns |
 |---|---|
 | Maintenance probe: insecure `Version` succeeds | `NodeStateMaintenance`, `nil` |
-| Maintenance probe: TLS `certificate required` | `NodeStateConfigured`, `nil` |
+| `MachineStatus` stage booting / running / upgrading / rebooting | matching `NodeState`, `nil` |
 | `Bootstrap`: already bootstrapped | `nil` (idempotent success) |
 | `codes.Unavailable`, `codes.DeadlineExceeded`, `io.EOF`, connection refused | `*RetryError{RetryAfter: ...}` |
 | `codes.InvalidArgument`, `codes.FailedPrecondition`, incompatible version | `*RejectedError{Message: ...}` |
-| `Upgrade`: locked / already in progress | `UpgradeStateRunning`, `nil` |
+| `Upgrade`: request accepted | `nil`; progress is observed through `Node` |
+| `Upgrade`: Talos etcd pre-checks fail (plain error, no gRPC code) | wrapped error (controller backs off) |
 | Anything else | plain wrapped error |
 
 Notes:

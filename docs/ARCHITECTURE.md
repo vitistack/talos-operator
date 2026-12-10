@@ -17,12 +17,12 @@ internal/controller/vitistack         internal/talos      (Talos gRPC + config g
   - KubernetesClusterReconciler       internal/workload   (target K8s client-go)
   - ordered phase pipeline              - Talos machinery SDK, gRPC, mTLS
   - consumer interfaces:                - version-specific config adapters
-      TalosClient                       - workload K8s node/drain/label ops
+      TalosUpdater                      - workload K8s node/drain/label ops
       ConfigBuilder                     - hides wire types & Talos/gRPC quirks
       WorkloadClient                         |
   - domain vocabulary:                       |
       NodeInfo, NodeState,                   |
-      ClusterBundle, EtcdHealth,             |
+      ClusterBundle,                         |
       RetryError, RejectedError              |
         ^                                    |
         +------------ imports ---------------+
@@ -40,12 +40,11 @@ coupling.
 ## Core ideas
 
 1. **Interfaces belong to the consumer.** The controller package declares the
-   small interfaces it actually calls (`TalosClient`, `ConfigBuilder`,
+   small interfaces it actually calls (`TalosUpdater`, `ConfigBuilder`,
    `WorkloadClient`). No `siderolabs/talos` or `client-go/kubernetes` types
    cross the boundary.
-2. **The vocabulary is types, not logic.** `NodeInfo`, `NodeState`,
-   `ClusterBundle`, and `EtcdHealth` hold only the fields the reconciler reads,
-   in domain terms.
+2. **The vocabulary is types, not logic.** `NodeInfo`, `NodeState`, and
+   `ClusterBundle` hold only the fields the reconciler reads, in domain terms.
 3. **Stateless adapters, per-cluster credentials.** Unlike a central HTTP API,
    Talos has no global endpoint: each cluster has its own mTLS `talosconfig`,
    `kubeconfig`, and node IPs. `main` constructs stateless `*talos.Client` and
@@ -62,13 +61,17 @@ coupling.
 6. **Async is a state; never block or poll.** Applying config, rebooting,
    bootstrapping etcd, and upgrading a node are asynchronous. Adapters perform
    one bounded-timeout RPC and return a domain state (`NodeStateMaintenance`,
-   `NodeStateConfigured`, `NodeStateUpgrading`) or `*RetryError{RetryAfter}`.
+   `NodeStateRunning`, `NodeStateUpgrading`) or `*RetryError{RetryAfter}`.
    The reconciler turns that into a `RequeueAfter` and returns immediately.
-7. **One unified upgrade & drift model.** Talos upgrades, Kubernetes upgrades,
-   and extension/schematic updates all run through a single declarative rolling
-   reconciler: compare desired node spec (version + installer image) against
-   observed node state, check safety gates (etcd quorum + all nodes Ready),
-   upgrade **one node per pass**, and requeue until settled.
+7. **One unified upgrade & drift model, built on Talos.** Compare the desired
+   version (first iteration: the cluster's single `talosVersion`) against
+   observed nodes and change **one node at a time**, requeueing until settled.
+   Control planes are upgraded in place with the Talos upgrade API, which
+   already validates etcd health and quorum, cordons, drains, and uncordons.
+   Workers are surged and replaced: the new node installs the desired version
+   from its machine config, and the old node is drained through
+   `WorkloadClient` (PDBs are waited on, never forced). Don't reimplement what
+   Talos already does.
 8. **Policy in the reconciler, mechanics in adapters.** Ordering (CP-0 first,
    etcd quorum checks, one-at-a-time scale-down and upgrades, conditions,
    requeue delays) lives in `internal/controller/vitistack`. Adapters only
@@ -94,9 +97,11 @@ needs to wait or has performed a state-mutating external action:
    retrieve `kubeconfig` -> apply config to remaining CPs and workers.
 6. **Workload sync** — sync K8s Node labels, taints, and annotations; clean up
    orphaned nodes.
-7. **Rolling upgrades** — if desired Talos/K8s version or schematic differs
-   from observed nodes, verify pre-upgrade health (etcd + nodes Ready) and
-   advance one node at a time.
+7. **Rolling upgrades** — if the desired Talos version differs from observed
+   nodes: control planes first, in place (all CPs Running and Ready, then
+   `Upgrade` the next one); then workers, surge-and-replace (new `Machine` ->
+   apply config in maintenance mode -> new node Ready -> drain old node ->
+   delete old K8s Node and `Machine`).
 8. **Steady state** — all phases converged: mark `Ready`, apply deterministic
    status (no-op if unchanged), and return with a long drift-check interval
    (e.g. 5m).
@@ -106,11 +111,12 @@ needs to wait or has performed a state-mutating external action:
 | Talos / gRPC outcome | Adapter returns |
 |---|---|
 | Maintenance probe: insecure `Version` succeeds | `NodeStateMaintenance`, `nil` |
-| Maintenance probe: TLS `certificate required` | `NodeStateConfigured`, `nil` |
+| `MachineStatus` stage booting / running / upgrading / rebooting | matching `NodeState`, `nil` |
 | `Bootstrap`: already bootstrapped | `nil` (idempotent success) |
 | `Unavailable`, `DeadlineExceeded`, `EOF`, connection refused | `*RetryError{RetryAfter: ...}` |
 | `InvalidArgument`, `FailedPrecondition`, incompatible version | `*RejectedError{Message: ...}` |
-| `Upgrade`: locked / already in progress | `UpgradeStateRunning`, `nil` |
+| `Upgrade`: request accepted | `nil`; progress is observed through `Node` |
+| `Upgrade`: Talos etcd pre-checks fail (plain error, no gRPC code) | wrapped `error` (controller backs off) |
 | Anything else | wrapped `error` (controller backs off) |
 
 - Every RPC uses a caller `ctx` bounded by the adapter's configured timeout.

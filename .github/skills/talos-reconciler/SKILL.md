@@ -146,7 +146,7 @@ inside `internal/talos` or `internal/workload`.
 ## Wiring
 
 - Reconciler struct holds `client.Client`, `Scheme`, consumer interfaces
-  (`TalosClient`, `ConfigBuilder`, `WorkloadClient`), and immutable `Config`.
+  (`TalosUpdater`, `ConfigBuilder`, `WorkloadClient`), and immutable `Config`.
 - `SetupWithManager` configures `For(&KubernetesCluster{})` with the provider
   predicate from `vitistack/common`, `Owns(&Machine{})` and
   `Owns(&ControlPlaneVirtualSharedIP{})` with predicates that drop

@@ -47,24 +47,22 @@ per call that matters; no call-order assertions.
 
 ```go
 type fakeTalos struct {
-	nodeState map[string]NodeState
-	applyErr  error
-	bootErr   error
+	nodes      map[string]NodeInfo
+	upgradeErr error
 
-	applyCalls int
-	bootCalls  int
+	upgradeCalls int
 }
 
-func (f *fakeTalos) ApplyConfig(_ context.Context, _ []byte, ip string, _ []byte) error {
-	f.applyCalls++
-	return f.applyErr
+func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, _, _ string) error {
+	f.upgradeCalls++
+	return f.upgradeErr
 }
 ```
 
 ### Reconciler under test
 
 ```go
-func newTestReconciler(t *testing.T, tc TalosClient, cb ConfigBuilder, wc WorkloadClient, objs ...client.Object) *KubernetesClusterReconciler {
+func newTestReconciler(t *testing.T, tc TalosUpdater, cb ConfigBuilder, wc WorkloadClient, objs ...client.Object) *KubernetesClusterReconciler {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := v1.AddToScheme(scheme); err != nil {
