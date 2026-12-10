@@ -19,21 +19,45 @@ package vitistack
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/vitistack/common/pkg/operator/finalizers/v2"
 	"github.com/vitistack/common/pkg/operator/statusapply"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const (
 	requeueStatusConflict = 1 * time.Second
+	// requeueUpgradeWait is how long to wait before looking at nodes again
+	// while an upgrade runs or nodes are not ready for one.
+	requeueUpgradeWait = 15 * time.Second
+)
+
+const (
+	controlPlaneRole = "control-plane"
+	talosconfigKey   = "talosconfig"
+
+	conditionTalosUpgrading = "TalosUpgrading"
+
+	reasonWaitingForCredentials = "WaitingForCredentials"
+	reasonWaitingForNodes       = "WaitingForNodes"
+	reasonUpgradingControlPlane = "UpgradingControlPlane"
+	reasonNodeUnreachable       = "NodeUnreachable"
+	reasonTransientError        = "TransientError"
+	reasonUpgradeCompleted      = "Completed"
 )
 
 // TalosUpgrader is what the reconciler needs from Talos to roll a cluster to a
@@ -55,6 +79,9 @@ type TalosUpgrader interface {
 	// once Talos has accepted it. Talos checks etcd health and cordons and
 	// drains the node itself; progress is observed through Node.
 	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
+
+	// EtcdLeader returns the IP of the control plane node that leads etcd.
+	EtcdLeader(ctx context.Context, talosconfig []byte, controlPlaneIPs []string) (string, error)
 }
 
 // NodeInfo is the observed state of one Talos node.
@@ -105,6 +132,8 @@ func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/finalizers,verbs=update
+// +kubebuilder:rbac:groups=vitistack.io,resources=machines,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -146,47 +175,190 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		if !finalizers.Contains(&kubernetesCluster, finalizerName) {
 			return ctrl.Result{}, nil
 		}
-		return r.handleDeletion(ctx, &kubernetesCluster, statusPatch)
+		return r.handleDeletion(ctx, &kubernetesCluster)
 	}
 
 	if added, err := finalizers.Add(ctx, r, &kubernetesCluster, finalizerName); err != nil || added {
 		return ctrl.Result{}, err
 	}
 
-	// TODO(user): your logic here
+	// TODO: read the desired version from spec.cluster.talosVersion once vitistack/common has the field.
+	var talosVersion string
+	if talosVersion == "" {
+		return ctrl.Result{}, nil
+	}
+	return r.handleUpdate(ctx, &kubernetesCluster, statusPatch, talosVersion)
+}
 
-	// TODO: set talos version in CRD spec
+// handleUpdate rolls the cluster to talosVersion: control planes in place
+// first, then workers.
+func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
+	var secret corev1.Secret
+	key := client.ObjectKey{Namespace: kubernetesCluster.Namespace, Name: "talosconfig-" + kubernetesCluster.Spec.Cluster.ClusterId}
+	err := r.Get(ctx, key, &secret)
+	if apierrors.IsNotFound(err) {
+		statusPatch.SetCondition(upgradingCondition(reasonWaitingForCredentials, "Waiting for the cluster's talosconfig Secret"))
+		return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+	}
+	if err != nil {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not read the cluster's talosconfig Secret"))
+		return ctrl.Result{}, fmt.Errorf("getting secret %s: %w", key.Name, err)
+	}
+	talosconfig, ok := secret.Data[talosconfigKey]
+	if !ok {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "The cluster's talosconfig Secret has no talosconfig"))
+		return ctrl.Result{}, fmt.Errorf("secret %s has no %s key", key.Name, talosconfigKey)
+	}
 
-	// TODO: some kind of check to see if we need to update
-	// if wanted version != running version
+	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, talosVersion)
+	if err != nil || !done {
+		return res, err
+	}
 
+	// TODO: upgrade workers by surge-and-replace before reporting the upgrade as completed.
+
+	statusPatch.SetCondition(&metav1.Condition{
+		Type:    conditionTalosUpgrading,
+		Status:  metav1.ConditionFalse,
+		Reason:  reasonUpgradeCompleted,
+		Message: "All control plane nodes run Talos " + talosVersion,
+	})
 	return ctrl.Result{}, nil
 }
 
-func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster) (ctrl.Result, error) {
-	// phase A: prereqs for updates and control-planes (in-place)
-	// 0. check no update already in progress
-	// 1. pick cp to update, leader goes last
-	// 		x. etcd full quorum and healthy, all cps healthy/ready (TALOS HANDLES THIS)
-	// 2. issue update command to talos
-	// 3. requeue/recheck until updated and ready
-	// 4. repeat until cps converged
-	//
-	// phase B: workers/node pools (surge-and-replace)
-	// 0. phase A is done, cluster is healthy
-	// 1. create a replacement machine with new spec, if no capacity: block and set "no capacity" condition
-	// 2. boot new machine in maint mode, apply spec, join cluster, wait for ready
-	// 3. cordon and drain first node to be upgraded, wait for pods to get evicted
-	// 4. delete k8s node, talos node, delete machine
-	// 5. repeat until workers converged
-	//
-	// phase A + B done:
-	// set upgrading=false, ready=true
-
-	return ctrl.Result{}, nil
+// controlPlaneNode is a control plane Machine and the IP its Talos API listens on.
+type controlPlaneNode struct {
+	name string
+	ip   string
 }
 
-func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch) (ctrl.Result, error) {
-	// TODO(user): add deletion logic here
+// upgradeControlPlanes upgrades one control plane node per pass, in place and
+// in name order, with the etcd leader last. It waits until every control plane
+// is running and ready before starting the next one. Talos validates etcd
+// health and cordons and drains the node itself. It reports done when every
+// control plane runs talosVersion.
+func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig []byte, talosVersion string) (bool, ctrl.Result, error) {
+	log := logr.FromContextAsSlogLogger(ctx)
+
+	var machines vitistackv1alpha1.MachineList
+	if err := r.List(ctx, &machines, client.InNamespace(kubernetesCluster.Namespace), client.MatchingLabels{
+		vitistackv1alpha1.ClusterIdAnnotation: kubernetesCluster.Spec.Cluster.ClusterId,
+		vitistackv1alpha1.NodeRoleAnnotation:  controlPlaneRole,
+	}); err != nil {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not list control plane machines"))
+		return false, ctrl.Result{}, fmt.Errorf("listing control plane machines: %w", err)
+	}
+	if len(machines.Items) == 0 {
+		statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machines"))
+		return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+	}
+	slices.SortFunc(machines.Items, func(a, b vitistackv1alpha1.Machine) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+
+	ips := make([]string, 0, len(machines.Items))
+	var pending []controlPlaneNode
+	for i := range machines.Items {
+		m := &machines.Items[i]
+		ip := machineIP(m)
+		if ip == "" {
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machine "+m.Name+" to get an IP address"))
+			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+		}
+
+		info, err := r.Talos.Node(ctx, talosconfig, ip)
+		if e, ok := errors.AsType[*RetryError](err); ok {
+			statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
+			return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
+		}
+		if e, ok := errors.AsType[*RejectedError](err); ok {
+			statusPatch.SetCondition(fatalCondition(e.Message))
+			return false, ctrl.Result{}, reconcile.TerminalError(e)
+		}
+		if err != nil {
+			statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not read the state of control plane node "+m.Name))
+			return false, ctrl.Result{}, fmt.Errorf("reading talos node %s: %w", m.Name, err)
+		}
+		if info.State != NodeStateRunning || !info.Ready {
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane node "+m.Name+" to be running and ready"))
+			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+		}
+
+		ips = append(ips, ip)
+		if info.TalosVersion != talosVersion {
+			pending = append(pending, controlPlaneNode{name: m.Name, ip: ip})
+		}
+	}
+	if len(pending) == 0 {
+		return true, ctrl.Result{}, nil
+	}
+
+	// TODO: require a recent completed EtcdBackup of the cluster before
+	// upgrading control planes, once a controller takes etcd backups.
+
+	target := pending[0]
+	if len(pending) > 1 {
+		leader, err := r.Talos.EtcdLeader(ctx, talosconfig, ips)
+		if e, ok := errors.AsType[*RetryError](err); ok {
+			statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
+			return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
+		}
+		if e, ok := errors.AsType[*RejectedError](err); ok {
+			statusPatch.SetCondition(fatalCondition(e.Message))
+			return false, ctrl.Result{}, reconcile.TerminalError(e)
+		}
+		if err != nil {
+			statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not find the etcd leader"))
+			return false, ctrl.Result{}, fmt.Errorf("finding etcd leader: %w", err)
+		}
+		if target.ip == leader {
+			target = pending[1]
+		}
+	}
+
+	err := r.Talos.Upgrade(ctx, talosconfig, target.ip, talosVersion)
+	if e, ok := errors.AsType[*RetryError](err); ok {
+		statusPatch.SetCondition(upgradingCondition(reasonNodeUnreachable, e.Message))
+		return false, ctrl.Result{RequeueAfter: e.RetryAfter}, nil
+	}
+	if e, ok := errors.AsType[*RejectedError](err); ok {
+		statusPatch.SetCondition(fatalCondition(e.Message))
+		return false, ctrl.Result{}, reconcile.TerminalError(e)
+	}
+	if err != nil {
+		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not start the upgrade of control plane node "+target.name))
+		return false, ctrl.Result{}, fmt.Errorf("upgrading talos node %s: %w", target.name, err)
+	}
+
+	log.Info("Started Talos upgrade of control plane node", "machine", target.name, "version", talosVersion)
+	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Upgrading control plane node "+target.name+" to Talos "+talosVersion))
+	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+}
+
+// machineIP returns the address of the machine's Talos API, or "" if it has none yet.
+// TODO: decide which Machine status address to use; v1 used the first public IP.
+func machineIP(m *vitistackv1alpha1.Machine) string {
+	if len(m.Status.PublicIPAddresses) == 0 {
+		return ""
+	}
+	return m.Status.PublicIPAddresses[0]
+}
+
+// upgradingCondition reports a Talos upgrade that is running or waiting.
+func upgradingCondition(reason, message string) *metav1.Condition {
+	return &metav1.Condition{Type: conditionTalosUpgrading, Status: metav1.ConditionTrue, Reason: reason, Message: message}
+}
+
+// fatalCondition reports that reconciling stops until the spec changes.
+func fatalCondition(message string) *metav1.Condition {
+	return &metav1.Condition{Type: conditionReady, Status: metav1.ConditionFalse, Reason: conditionReadyReasonError, Message: message}
+}
+
+func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster) (ctrl.Result, error) {
+	// TODO: clean up resources v2 creates (e.g. surge Machines) before removing the finalizer.
+	// v1 still owns cluster teardown, so v2 only releases its own finalizer.
+	if _, err := finalizers.Remove(ctx, r, kubernetesCluster, finalizerName); err != nil {
+		return ctrl.Result{}, fmt.Errorf("removing finalizer from %s: %w", kubernetesCluster.Name, err)
+	}
 	return ctrl.Result{}, nil
 }

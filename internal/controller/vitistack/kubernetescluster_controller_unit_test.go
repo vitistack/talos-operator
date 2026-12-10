@@ -1,0 +1,523 @@
+package vitistack
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
+	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+)
+
+const (
+	testNamespace    = "tenant"
+	testClusterID    = "c1"
+	testTalosVersion = "v1.14.7"
+	oldTalosVersion  = "v1.13.5"
+)
+
+// Control plane node IPs used by controlPlanes.
+const (
+	cp0IP = "10.0.0.0"
+	cp1IP = "10.0.0.1"
+	cp2IP = "10.0.0.2"
+)
+
+// errAny matches any non-nil error in test tables.
+var errAny = errors.New("any error")
+
+type fakeTalos struct {
+	nodes      map[string]NodeInfo
+	nodeErr    error
+	leader     string
+	leaderErr  error
+	upgradeErr error
+
+	leaderCalls int
+	upgraded    []string
+}
+
+func (f *fakeTalos) Node(_ context.Context, _ []byte, nodeIP string) (NodeInfo, error) {
+	if f.nodeErr != nil {
+		return NodeInfo{}, f.nodeErr
+	}
+	return f.nodes[nodeIP], nil
+}
+
+func (f *fakeTalos) ApplyMaintenanceConfig(context.Context, string, []byte) error {
+	return nil
+}
+
+func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, nodeIP, _ string) error {
+	f.upgraded = append(f.upgraded, nodeIP)
+	return f.upgradeErr
+}
+
+func (f *fakeTalos) EtcdLeader(context.Context, []byte, []string) (string, error) {
+	f.leaderCalls++
+	return f.leader, f.leaderErr
+}
+
+func testCtx(t *testing.T) context.Context {
+	return logr.NewContext(t.Context(), logr.Discard())
+}
+
+func testScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := vitistackv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	return scheme
+}
+
+func testCluster() *vitistackv1alpha1.KubernetesCluster {
+	return &vitistackv1alpha1.KubernetesCluster{
+		Name: "cluster", Namespace: testNamespace, Generation: 1,
+		Spec: vitistackv1alpha1.KubernetesClusterSpec{
+			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{ClusterId: testClusterID, Provider: "talos"},
+		},
+	}
+}
+
+func talosconfigSecret() *corev1.Secret {
+	return &corev1.Secret{
+		Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
+		Data: map[string][]byte{talosconfigKey: []byte("talosconfig")},
+	}
+}
+
+func machine(name, role, ip string) *vitistackv1alpha1.Machine {
+	m := &vitistackv1alpha1.Machine{
+		Name:      name,
+		Namespace: testNamespace,
+		Labels: map[string]string{
+			vitistackv1alpha1.ClusterIdAnnotation: testClusterID,
+			vitistackv1alpha1.NodeRoleAnnotation:  role,
+		},
+	}
+	if ip != "" {
+		m.Status.PublicIPAddresses = []string{ip}
+	}
+	return m
+}
+
+func controlPlanes() []client.Object {
+	return []client.Object{
+		talosconfigSecret(),
+		machine("cp-2", controlPlaneRole, cp2IP),
+		machine("cp-0", controlPlaneRole, cp0IP),
+		machine("cp-1", controlPlaneRole, cp1IP),
+		machine("worker-0", "worker", "10.0.1.0"),
+	}
+}
+
+func running(version string) NodeInfo {
+	return NodeInfo{State: NodeStateRunning, TalosVersion: version, Ready: true}
+}
+
+func TestHandleUpdate(t *testing.T) {
+	t.Parallel()
+
+	errBoom := errors.New("boom")
+
+	tests := []struct {
+		name  string
+		talos *fakeTalos
+		objs  []client.Object
+		funcs interceptor.Funcs
+
+		wantResult      ctrl.Result
+		wantErr         error
+		wantCondition   string
+		wantReason      string
+		wantUpgraded    []string
+		wantLeaderCalls int
+	}{
+		{
+			name:          "talosconfig secret missing waits",
+			talos:         &fakeTalos{},
+			objs:          controlPlanes()[1:],
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWaitingForCredentials,
+		},
+		{
+			name:  "talosconfig secret read error is returned",
+			talos: &fakeTalos{},
+			objs:  controlPlanes(),
+			funcs: interceptor.Funcs{Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+				return errBoom
+			}},
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
+			name:  "talosconfig secret without talosconfig is an error",
+			talos: &fakeTalos{},
+			objs: []client.Object{&corev1.Secret{
+				Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
+			}},
+			wantErr:       errAny,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
+			name:  "control plane list error is returned",
+			talos: &fakeTalos{},
+			objs:  controlPlanes(),
+			funcs: interceptor.Funcs{List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+				return errBoom
+			}},
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
+			name:          "no control plane machines waits",
+			talos:         &fakeTalos{},
+			objs:          []client.Object{talosconfigSecret()},
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWaitingForNodes,
+		},
+		{
+			name:  "control plane without IP waits",
+			talos: &fakeTalos{},
+			objs: []client.Object{
+				talosconfigSecret(),
+				machine("cp-0", controlPlaneRole, ""),
+			},
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWaitingForNodes,
+		},
+		{
+			name: "control plane not ready waits",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: {State: NodeStateRebooting, TalosVersion: oldTalosVersion},
+				cp2IP: running(oldTalosVersion),
+			}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWaitingForNodes,
+		},
+		{
+			name: "control plane running but not ready waits",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: {State: NodeStateRunning, TalosVersion: testTalosVersion},
+				cp1IP: running(oldTalosVersion),
+				cp2IP: running(oldTalosVersion),
+			}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWaitingForNodes,
+		},
+		{
+			name: "all control planes at desired version completes",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(testTalosVersion),
+			}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonUpgradeCompleted,
+		},
+		{
+			name: "single pending control plane is upgraded without asking for the leader",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(testTalosVersion),
+				cp1IP: running(testTalosVersion),
+				cp2IP: running(oldTalosVersion),
+			}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonUpgradingControlPlane,
+			wantUpgraded:  []string{cp2IP},
+		},
+		{
+			name: "first pending control plane by name is upgraded",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(oldTalosVersion),
+					cp2IP: running(oldTalosVersion),
+				},
+				leader: cp2IP,
+			},
+			objs:            controlPlanes(),
+			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:   conditionTalosUpgrading,
+			wantReason:      reasonUpgradingControlPlane,
+			wantUpgraded:    []string{cp0IP},
+			wantLeaderCalls: 1,
+		},
+		{
+			name: "etcd leader is upgraded last",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(oldTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				leader: cp0IP,
+			},
+			objs:            controlPlanes(),
+			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:   conditionTalosUpgrading,
+			wantReason:      reasonUpgradingControlPlane,
+			wantUpgraded:    []string{cp1IP},
+			wantLeaderCalls: 1,
+		},
+		{
+			name:          "node unreachable requeues after its delay",
+			talos:         &fakeTalos{nodeErr: &RetryError{Message: "Node is rebooting", RetryAfter: 7 * time.Second}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonNodeUnreachable,
+		},
+		{
+			name:          "node rejected is fatal",
+			talos:         &fakeTalos{nodeErr: &RejectedError{Message: "Unsupported Talos version"}},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+		},
+		{
+			name:          "node error is returned",
+			talos:         &fakeTalos{nodeErr: errBoom},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
+			name: "etcd leader unreachable requeues after its delay",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(oldTalosVersion),
+					cp2IP: running(oldTalosVersion),
+				},
+				leaderErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
+			},
+			objs:            controlPlanes(),
+			wantResult:      ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition:   conditionTalosUpgrading,
+			wantReason:      reasonNodeUnreachable,
+			wantLeaderCalls: 1,
+		},
+		{
+			name: "etcd leader rejected is fatal",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(oldTalosVersion),
+					cp2IP: running(oldTalosVersion),
+				},
+				leaderErr: &RejectedError{Message: "etcd is not configured"},
+			},
+			objs:            controlPlanes(),
+			wantErr:         reconcile.TerminalError(nil),
+			wantCondition:   conditionReady,
+			wantReason:      conditionReadyReasonError,
+			wantLeaderCalls: 1,
+		},
+		{
+			name: "etcd leader error is returned",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(oldTalosVersion),
+					cp2IP: running(oldTalosVersion),
+				},
+				leaderErr: errBoom,
+			},
+			objs:            controlPlanes(),
+			wantErr:         errBoom,
+			wantCondition:   conditionTalosUpgrading,
+			wantReason:      reasonTransientError,
+			wantLeaderCalls: 1,
+		},
+		{
+			name: "upgrade unreachable requeues after its delay",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(testTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				upgradeErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
+			},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonNodeUnreachable,
+			wantUpgraded:  []string{cp0IP},
+		},
+		{
+			name: "upgrade rejected is fatal",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(testTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				upgradeErr: &RejectedError{Message: "Talos is not installed"},
+			},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+			wantUpgraded:  []string{cp0IP},
+		},
+		{
+			name: "upgrade error is returned",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(oldTalosVersion),
+					cp1IP: running(testTalosVersion),
+					cp2IP: running(testTalosVersion),
+				},
+				upgradeErr: errBoom,
+			},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+			wantUpgraded:  []string{cp0IP},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cluster := testCluster()
+			r := &KubernetesClusterReconciler{
+				Client: fake.NewClientBuilder().
+					WithScheme(testScheme(t)).
+					WithObjects(tt.objs...).
+					WithInterceptorFuncs(tt.funcs).
+					Build(),
+				Talos: tt.talos,
+			}
+			statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			res, err := r.handleUpdate(testCtx(t), cluster, statusPatch, testTalosVersion)
+
+			if tt.wantErr == errAny {
+				if err == nil {
+					t.Error("err = nil, want an error")
+				}
+			} else if !errors.Is(err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+			if res != tt.wantResult {
+				t.Errorf("result = %+v, want %+v", res, tt.wantResult)
+			}
+			cond, ok := statusPatch.GetCondition(tt.wantCondition)
+			if !ok {
+				t.Errorf("condition %s not set", tt.wantCondition)
+			} else if cond.Reason != tt.wantReason {
+				t.Errorf("condition %s reason = %q, want %q", tt.wantCondition, cond.Reason, tt.wantReason)
+			}
+			if !slices.Equal(tt.talos.upgraded, tt.wantUpgraded) {
+				t.Errorf("upgraded = %v, want %v", tt.talos.upgraded, tt.wantUpgraded)
+			}
+			if tt.talos.leaderCalls != tt.wantLeaderCalls {
+				t.Errorf("leader calls = %d, want %d", tt.talos.leaderCalls, tt.wantLeaderCalls)
+			}
+		})
+	}
+}
+
+// Talos runs the upgrade sequence in the background after Upgrade returns, so
+// the next pass can still see the node Running, Ready, and on the old version.
+// A change of etcd leader in that window must not start a second upgrade.
+func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
+	t.Parallel()
+
+	talos := &fakeTalos{
+		nodes: map[string]NodeInfo{
+			cp0IP: running(oldTalosVersion),
+			cp1IP: running(oldTalosVersion),
+			cp2IP: running(oldTalosVersion),
+		},
+		leader: cp2IP,
+	}
+	r := &KubernetesClusterReconciler{
+		Client: fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(controlPlanes()...).Build(),
+		Talos:  talos,
+	}
+
+	for _, leader := range []string{cp2IP, cp0IP} {
+		talos.leader = leader
+		cluster := testCluster()
+		statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.handleUpdate(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := slices.Compact(slices.Sorted(slices.Values(talos.upgraded))); len(got) > 1 {
+		t.Errorf("upgraded nodes = %v, want at most one node", got)
+	}
+}
+
+func TestReconcileDeletionRemovesOnlyOurFinalizer(t *testing.T) {
+	t.Parallel()
+
+	const v1Finalizer = "kubernetescluster.vitistack.io/finalizer"
+	cluster := testCluster()
+	cluster.Finalizers = []string{v1Finalizer, finalizerName}
+	cluster.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
+	c := fake.NewClientBuilder().
+		WithScheme(testScheme(t)).
+		WithObjects(cluster).
+		WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
+		Build()
+	r := &KubernetesClusterReconciler{Client: c, Talos: &fakeTalos{}}
+
+	if _, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got vitistackv1alpha1.KubernetesCluster
+	if err := c.Get(testCtx(t), client.ObjectKeyFromObject(cluster), &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{v1Finalizer}; !slices.Equal(got.Finalizers, want) {
+		t.Errorf("finalizers = %v, want %v", got.Finalizers, want)
+	}
+}
