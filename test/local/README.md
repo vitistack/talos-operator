@@ -46,7 +46,7 @@ one too, so this is the first thing to understand.
 |---|---|---|
 | RPC | `LifecycleService.Upgrade`, streaming | `MachineService.Upgrade`, unary |
 | What the node does | Runs the installer to disk; the stream ends with an exit code | Pre-checks, then runs the whole upgrade sequence in the background |
-| etcd safety check | **None on the node** | Takes the etcd lock; `ValidateForUpgrade` refuses if quorum would break (`--force` skips this) |
+| etcd safety check | **None on the node** | Takes an etcd lock for the pre-check only (released when the RPC returns); `ValidateForUpgrade` refuses if quorum would break (`--force` skips this) |
 | Cordon/drain | **Client** (`talosctl`, via `nodedrain`) | Node (sequence step `CordonAndDrainNode`) |
 | Reboot | **Client** (separate `Reboot` RPC) | Node |
 | Uncordon | **Client** | Node, after boot (only nodes Talos cordoned, marked by annotation) |
@@ -141,6 +141,8 @@ the command, the output, the gRPC code, and timings, then copy the results into
    returns? This is the window behind `TestHandleUpdateNeverUpgradesTwoNodes`.
 3. **Double upgrade.** Start an upgrade and, while it runs, call it again on the
    same node from a second terminal (with both paths). Which code and message?
+   Then upgrade two different control planes at the same time with `--legacy`:
+   does the second refuse, or do both go down (the docs FAQ claims Talos serialises them)?
 4. **Etcd safety.** Stop one control plane (`talosctl -n <other> shutdown`), then
    upgrade another:
    - with `--legacy`, does the etcd pre-check refuse, and with what error?
@@ -165,4 +167,11 @@ the command, the output, the gRPC code, and timings, then copy the results into
   by `TALOS_LOCAL_FROM`.
 - `cluster state exists`: run `down` first; it also cleans half-created clusters.
 - Network clash with another cluster: change `TALOS_LOCAL_CIDR` (and `TALOS_LOCAL_NAME`).
-- VM logs: `test/local/.state/clusters/<name>/*.log` (root-owned; use `sudo`).
+- Nodes log `DHCP … no matching response packet received`: a host firewall drops
+  DHCP on the bridge. With firewalld, `up` puts the bridge (`talos` + first 8
+  hex of sha256 of `TALOS_LOCAL_NAME`) in the `trusted` zone until reboot or
+  reload, and `down` removes it. For other firewalls, allow input on that bridge.
+- VM state and logs: `~/.talos/clusters/<name>/` (`TALOS_LOCAL_CLUSTERS`). It
+  lives outside the checkout because QEMU's monitor socket path must be under
+  108 bytes. If it's too long, QEMU never starts, and `up` fails with
+  `no route to host` while applying config.

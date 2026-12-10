@@ -1,0 +1,166 @@
+version: v1alpha1 # Indicates the schema used to decode the contents.
+debug: false # Enable verbose logging to the console.
+persist: true
+# Provides machine specific configuration options.
+machine:
+    type: controlplane # Defines the role of the machine within the cluster.
+    token: lr91np.7vy3o9qjbxiv0sp6 # The `token` is used by a machine to join the PKI of the cluster.
+    # The root certificate authority of the PKI.
+    ca:
+        crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJQakNCOGFBREFnRUNBaEJkMEZ3Y096ZXFJRmlxVEFrL3h0ZnpNQVVHQXl0bGNEQVFNUTR3REFZRFZRUUsKRXdWMFlXeHZjekFlRncweU5qRXlNVEF4TXpFNU1qbGFGdzB6TmpFeU1EY3hNekU1TWpsYU1CQXhEakFNQmdOVgpCQW9UQlhSaGJHOXpNQ293QlFZREsyVndBeUVBR3lJM1NzcFVVS2UvbVBhZFVzRnRLZkcxR0lRSEpjMlQ2NzArClYxYWdMTGVqWVRCZk1BNEdBMVVkRHdFQi93UUVBd0lDaERBZEJnTlZIU1VFRmpBVUJnZ3JCZ0VGQlFjREFRWUkKS3dZQkJRVUhBd0l3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFkQmdOVkhRNEVGZ1FVNUd0NytHWkxCTE91dEc3bApjTGpoUjJsNUJJNHdCUVlESzJWd0EwRUE2MFI2eUNhWHd0TEtKWkxUUERMckdlY0Fra3crNGR1dG9rSC9WRlZsCi9CcWJmdDNxTnZFYndLTE42dzU3Qm5TdWVVejRZVFl1cWowQTJSZ1JCMnp6Qnc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+        key: LS0tLS1CRUdJTiBFRDI1NTE5IFBSSVZBVEUgS0VZLS0tLS0KTUM0Q0FRQXdCUVlESzJWd0JDSUVJTm9udFNOSERHWDVOTkZURTFJTHdZSDM4WnJ6YXovK1BZUWZEeVFxYmxkSgotLS0tLUVORCBFRDI1NTE5IFBSSVZBVEUgS0VZLS0tLS0K
+    # Extra certificate subject alternative names for the machine's certificate.
+    certSANs: []
+    #   # Uncomment this to enable SANs.
+    #   - 10.0.0.10
+    #   - 172.16.0.10
+    #   - 192.168.0.10
+
+    kubelet:
+        image: ghcr.io/siderolabs/kubelet:v1.36.3
+        defaultRuntimeSeccompProfileEnabled: true
+        disableManifestsDirectory: true
+    install:
+        disk: /dev/vda
+        image: factory.talos.dev/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba:v1.13.13
+        wipe: false
+        grubUseUKICmdline: true
+    # Features describe individual Talos features that can be switched on or off.
+    features:
+        diskQuotaSupport: true # Enable XFS project quota support for EPHEMERAL partition and user disks.
+        kubePrism:
+            enabled: true
+            port: 7445
+        hostDNS:
+            enabled: true
+            forwardKubeDNSToHost: true
+    nodeLabels:
+        node.kubernetes.io/exclude-from-external-load-balancers: ""
+    
+    # # Configures the logging system.
+    # logging:
+    #     # Logging destination.
+    #     destinations:
+    #         - endpoint: tcp://1.2.3.4:12345 # Where to send logs. Supported protocols are "tcp" and "udp".
+    #           format: json_lines # Logs format.
+    # logging:
+    #     # Logging destination.
+    #     destinations:
+    #         - endpoint: udp://127.0.0.1:12345 # Where to send logs. Supported protocols are "tcp" and "udp".
+    #           format: json_lines # Logs format.
+    #           # Extra tags (key-value) pairs to attach to every log message sent.
+    #           extraTags:
+    #             machine: worker-1
+
+    # # Configures the seccomp profiles for the machine.
+    # seccompProfiles:
+    #     - name: audit.json # The `name` field is used to provide the file name of the seccomp profile.
+    #       # The `value` field is used to provide the seccomp profile.
+    #       value:
+    #         defaultAction: SCMP_ACT_LOG
+# Provides cluster specific configuration options.
+cluster:
+    id: YbCre4r3ZdmnKtvUjRyIWJCdUAxX4ZSMnnW03p63kdQ=
+    secret: SwlaPDEmdGkD5UlZk8/tJ/NS5+jnuU8SxwRfFPNwVx4=
+    controlPlane:
+        endpoint: https://10.5.0.1:6443 # Endpoint represents the endpoint URL parsed out of the machine config.
+    clusterName: talos-local
+    network:
+        dnsDomain: cluster.local
+        podSubnets:
+            - 10.244.0.0/16
+        serviceSubnets:
+            - 10.96.0.0/12
+    token: t68hdq.lfugxmnzwdvcey7k # The [bootstrap token](https://kubernetes.io/docs/reference/access-authn-authz/bootstrap-tokens/) used to join the cluster.
+    secretboxEncryptionSecret: lp4Uhc18nvuKhbWYIKa1CRMeV9tKpTq4EJjKhNBDUn4=
+    ca:
+        crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJpVENDQVMrZ0F3SUJBZ0lRQVpBa3lFRzdtbERmOGRPZ1NtSCtJakFLQmdncWhrak9QUVFEQWpBVk1STXcKRVFZRFZRUUtFd3ByZFdKbGNtNWxkR1Z6TUI0WERUSTJNVEl4TURFek1Ua3lPVm9YRFRNMk1USXdOekV6TVRreQpPVm93RlRFVE1CRUdBMVVFQ2hNS2EzVmlaWEp1WlhSbGN6QlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VICkEwSUFCT0piWGsxbXloV3hWcVc4ZFYzZmphVjVZb0tzV215dmFKUmdwWHlPblhaQXVXUnFRQmg1VUlPZG1QZFcKdkZPQkdVYVVQQkd3YXJKSzVhV1Vhd1hLT2FhallUQmZNQTRHQTFVZER3RUIvd1FFQXdJQ2hEQWRCZ05WSFNVRQpGakFVQmdnckJnRUZCUWNEQVFZSUt3WUJCUVVIQXdJd0R3WURWUjBUQVFIL0JBVXdBd0VCL3pBZEJnTlZIUTRFCkZnUVV5c0dTNFhDSU1hc2NHYklSeTdZeFlJYktCRlF3Q2dZSUtvWkl6ajBFQXdJRFNBQXdSUUloQU5TZ3hIbDEKMzVkYXdDdGdYSTN1S3BNM3pjY3kvUVBqRkYvU25vSHNSRHh2QWlCVG43VHcvTzhlYldZeVFIajJzTlpuK3FqaQpaL3YvNk1aUS9vNEg4SWwwRXc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+        key: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSVBBRmJpeFk2MGhVR2RiWDRuem9qQWFpTnErNk9hblhsSFJYN3A1N1M4WDBvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFNGx0ZVRXYktGYkZXcGJ4MVhkK05wWGxpZ3F4YWJLOW9sR0NsZkk2ZGRrQzVaR3BBR0hsUQpnNTJZOTFhOFU0RVpScFE4RWJCcXNrcmxwWlJyQmNvNXBnPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
+    aggregatorCA:
+        crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJYekNDQVFhZ0F3SUJBZ0lSQUlNYWxjalhxUkE1Vy81YnYyWG5VLzh3Q2dZSUtvWkl6ajBFQXdJd0FEQWUKRncweU5qRXlNVEF4TXpFNU1qbGFGdzB6TmpFeU1EY3hNekU1TWpsYU1BQXdXVEFUQmdjcWhrak9QUUlCQmdncQpoa2pPUFFNQkJ3TkNBQVIvVnhPVlhZYlJtQjdJU2tCNjBKN05JSHBPTlRtYkhxeUhQM1RvdlZUakZ2ZHdxd1NCCkZCOVUzbWRuQ1NSM3JHMHJhRXljaFBna2dpVFc4c1JLTGJIOW8yRXdYekFPQmdOVkhROEJBZjhFQkFNQ0FvUXcKSFFZRFZSMGxCQll3RkFZSUt3WUJCUVVIQXdFR0NDc0dBUVVGQndNQ01BOEdBMVVkRXdFQi93UUZNQU1CQWY4dwpIUVlEVlIwT0JCWUVGTk9mZmJjTHJqZXg2bnhLdHR5Mm51VFJWMnkyTUFvR0NDcUdTTTQ5QkFNQ0EwY0FNRVFDCklIQzlXYTJNOTUwT2FHeEJWQndObTdpdDlWd3BlL2UxbnhBMEVGako4VXV5QWlCMEUzVDRqUDBFa1NsYWczanYKK2srUHpzVFF5QnVqMkQ3R01JbmZCWFcvVGc9PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+        key: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSU9kcGlXMVdLTy9DRnNCSU5kUmpldXJBSjIvS25YRVBrTkVlcklsRXJodTVvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFZjFjVGxWMkcwWmdleUVwQWV0Q2V6U0I2VGpVNW14NnNoejkwNkwxVTR4YjNjS3NFZ1JRZgpWTjVuWndra2Q2eHRLMmhNbklUNEpJSWsxdkxFU2kyeC9RPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
+    serviceAccount:
+        key: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlKSndJQkFBS0NBZ0VBMWZCaUU0N29xcUZ5RTlQTUpIYXJLQUdpbHNpWlpiOC9ERVJLZFNyRDBEc3RiZzFkCmJkaG9laVJSYlc1NEJkL0h0ajZJbmxpOWZrS2grMEorcHh4dkwyZ2tiUUtQTDBUQW40ampPUEQ2SXNBMEtPcFcKZ0lSTlYxR0ZuUTFzemtXb29OdVRXWmw2QXVBbTRvZVJPMFZJUHBucitkalJZbVpJOGFDYzRnOThEbG5sRytORAorb1Q3MFFiZ2Z1Uk5kVmJQaTBIQkxORlM0TVlSRmErdzBwdFJRcjJjZ3ptK0lJUUI4eGVCaHFkY3JDNjhiVitHCk56Zm1WTjBQeGtJcWY3YTlqRWR1cVlSVUt5SWluc1dSeHFtRi9ZYU94L3hRcTRpQUc4dzlrcTFwWXZqdjRFSjEKeUljd2x2MjAxcmlTMG1ETDVHMC8wcFVVWlRETjA0dzlwVlNURUx6WWVUZHdmdEZhRnFzOU5TVjlFUEt0UVYwMQpXbjg2MW5nSkE2bzhVZzYrbS9EM1I0clFHNDlXcEsyM1ptbnpjM20wNnovVjcwRlBNcDJvdC9xTXFSSm5lK3RMCmFubFN4L0MxTjRaRHR5dHc1a1BmL2ZaTEdZL0dQQjRTLytla3hpWExCQmhudXllSFZpMUF2cm1ZS1NYL1RTQWIKSmlJYkQvUHozcUc2V1JJdmdKUjY0NWpDdWQ3dzZHQTVvSVJCQ1JjVFQ1Sno4clZ1OWVNZm1QZzFjTE1oSC8zZwpDaW0xOTlidU42STBKWHBhcGdKSkdpV3lGcURON25qVVlONTgrajRBS2pzU3pLVDJ6NFdwOFZNTVQ3elRGZ1hlCit6MVhhOVN5dXpPUjFMK0cwVW5zbzA5VlNxYkZ6UGNOekRnYTdGeHZXNitLQUFhakVqM0ZrSG9obGlrQ0F3RUEKQVFLQ0FnQVJqRHVITGlnZ1lzaW9IcTIyYWZOay95bFdZOUxOT1RBVE1nREhkb0FFTXU1cGdmZ2hXK2hKNkhPegpYYVhEbVpUWWVtMmJTMTBUbjZTSXB1NGJoK1lJeGVxQzlIeEpITU1OOHR6c1hUdXZJUVBHUFY1bUFUUVV6dTkrCkw4MDJhQmxLUkdoa0o0WU4rVlBITGVaNExaa2M1V1FwSktNY0JwYkNGdkgzU3R6YWtuNEwyUXJJNENLRmhTSmgKMWhrU1lGSDZzcVNGS0JBN3RwTk5LNUY5M05aLytteDlpUDF5emxFWW50dDFiNEhXNzZodDhqRmdreG0xNlVIegplWmJoemR2alJ6S28vZDBuZ28vRFpTSXRZTmRJTWNMQlhZMUNYSnBoYlZHNWw3YTJzd045NmdXZU1wU0dOZjRnCnhKZnFZSjBvdWR0THl3V1d2VGVNdkFxTVpwRC9Yb2wxa1JpRUhOclhxdTJGcGo2TGFhRCtxNmhSWE5jTktJQmQKV24wZlVMR25hYXFtbHQvQTNpNHlGM0lCMzRpV3dkWGs4VUpBbmx1NEJ1ZlpFQTlodFU4eldZN25aakdlU21obAozS2VLQitqZUlSR0hIWDAwQmkxYksxbnpQVFR3QWVlbFJ5TlVBVTFVNWdyMVEvSXBlZExmRkFrMnY2TEVtSWovCjBKSjIwVE54TWVMRVJZU1UrdVlxbk5zV3c4cVlNTzQwN21KNWEwbmMzazBXWTNZVS91TUY2OGNzb1ZtZXdYL0YKS2wxTnJoU0hFMVF4ajlnRVloZ0RoaWlQTzhIUzcwTFFUSDBYN296a0lGNHEyVU40VVNINExnaUhIR2JBaTJXWQpvZk1ieGFVUlJtT3MybG5zNDQrS0dHVFZVclZnQUZpRFdRZlF1eEtVcHpoelY1ZUxWd0tDQVFFQTgrSFIvbFBPCnJQUkdQemRxL0lSV2F4bHcvdDdrNU5vMjk1aExuUWZCZHdzN2RseDdVaVdENG4rcHFuVHFDNWRNUzNRUHdyTnYKYlh2dHZKWitJcGlaWUJrektkZm8rbkdBQkVkQWd2MWd4SDVSR2RaSUt0aWhtZGE3ZXdUSzRFdHhZdWpDeWg1UQpwRlFCYU42TnI0d09USjRvakNyY3BRbnozdlN2Y2ZxUnhyVWdWeFYrYnlURDFEVitRNkhmTmQ0azN3SDVjRmJuCnljM3dYME94RmQ4MjZ1dHZPNnNIRE1BVVdabXhodXZ5Y2lsZFMweXVZSi83U2cxdlROT0taWmI5MTk1ZCthblMKbGt0UTVCRnYvSmZ2b0ViL1hRTWQ3L3FMbkMrRjl3YUlsVTFQU0Rmc3hQMXlxdmtTZ1JwUzdqdW8vSEZTakp0dgpVUmtCdzNHdEhCMXJOd0tDQVFFQTRKR3Z2cjFWLzBEbnBqdTRONVV3SnIxTnRNeDRLc3k2ZWxmcC9lVkIyeHo2CkVyd2ZPbGMzVCt4ZjB5M1poS2FyZ1pBN2c2WmY1QUJOY2dzRE16UGRMc1lyTVdialBQZmhDQ011NVgydzQ2RjAKU0lKdFNZUGYxVXVkRlFORjg0MlFXSUp0anU0NzdqZmVub2ViNHhoQXFiRWJmSGhiaTRVUDFBN0RyRkdoY3pzMQpWdHBIalEvVU5OTUM2Um9xajAzRmMvdWdjZ0dlOGd0ejJkSk05bTl4dzlQVlY4bXljQk5LaEd6Qm9TY3h0RDhLCk1TYTNRRkVIeUw1Zk5WVmY1Z1pjV3pETDRrbU1rR2VaVmU2TTcvUWxPRjZYM0tuT0tVdG1qenBxQUVuNHF6NkoKTXlwT3hJQ0FzTCtmM2IvMWFzdFl1VHp2NU5qUURiODVxR1lCZ3NsNW53S0NBUUFTT0N5WDgycmRRT0orbG9WSAptQnRjcE9uc0lIcTVIaFE5S3dON0Y3azhTM3FGdlNMNVlCUWFONjlWTEtiUGR0NGNSTzlvZkQ4MnpxdFVDMm9nCjY0V0p5RmdxS0JjZm5wc1J0c0Q3Q0RMU2V4MVQ4TTR6WlR1dFluMWZFMXlVcFE0emRYQVg2V3ZjMnVuQUMrQkoKM1F5MGJKeGEzRmpmZTM3Y2lTc1NPTVhyTWx6WUpLTHRhckcyaU1pR0JQSEg5SENNdUhrS0MzUUZmMzBWb05qNQo2Vk1RK2NXMWozRlhZb0lpcjNpenU2ekJHcFg5cWh6YzJ4YkswWFlmSnk2UHFGZ09hRzVjMkhNREIxMWpyR25SClZRaHgwTndDOXRpbHRQSDVHUlBKQUpQemszTDQwalMrQXJFdVZLMHROK282SWZyZDRSbHBwN01KTy9VRnhOaEoKNFdqQkFvSUJBSDR6b1U1UjNPaExzMk1LSUthcjRwbUN2UTZqOGN3cnJZaGZxNUlScW9iV3EvcW5XZTFSWWpZNgpJa2Z0ZGxaRHpCSk4yZ1JNRll0dVdCZUU5TkZyamh0aEpwam10MEZtRkVLY2N4aHBJR1ZzTUlzbk1QK2xhcjdWCmRYdC9rV29qM2tDL1c0NTlkNVNTTlR0bC9rY0xOQnVvK2tkaTVCOXVNY3o4Vng2WjZWOTJvSzBra2gxR0RmMTUKc0NNTG4ydFZTMmU0dXh3V3FScGhNVVB5R1dwTWl1U0FRVjdLYk1yckxHOXJKdzNIbHZreWpDbS9GakRBMk4wSgpqenZMdE03eU9DalBMV1VIN0VTaTA5c2s2bk5YQXl2QWpSdG5HZ0srNnU0RzU5Y3R1dCtSajB6L3M3QmVmdlBWClhLUWo0bW1YeVU2Z1hqaC9WN3pDQUVjUXZEeWh1UVVDZ2dFQVhwNG1PejJRSG1EWXdnUHYrTEFmUzlaSmN6LzIKUVhLOU5oNWU1WmhMUEhpbE5ZRnVvTFBLUllmNlV1MnhDVVp1RkhJVTVReHRJdStFNVRybnluOWJUTy8wZTRuSworSlZTcjVyZ2ViNXptTmZjUzRBaXdaU2RvK01wZzdMZ284RUYxeW9sdWdiSG1KcnNMT0ZpVDRkRWJOM09HWnJECkk2YnhkbGhRZHpNSVVucDJvTVBTeVVJY0VnS3VsQzdmY01OQUkrNjJ4VTlqbnNtdFMyaUkvNDFIQ3hFU1lRU1oKanRBMmZjeVV6NXc5Ui84S0JMc0dPZXJwRU9vbzQxU3c5dFF2Sy94Sll3QnZsN2sxRlhLSmZ2UHI5SUdIaVpFbwpNNjA5TWdqTWpGYy90RTZoaG5FaWlmUi9qMEFRR2NrWDdyWGFrNkJSZ2FGRFAwZ2xGVU5wTzZrWTdBPT0KLS0tLS1FTkQgUlNBIFBSSVZBVEUgS0VZLS0tLS0K
+    apiServer:
+        image: registry.k8s.io/kube-apiserver:v1.36.3
+        admissionControl:
+            - name: PodSecurity
+              configuration:
+                apiVersion: pod-security.admission.config.k8s.io/v1alpha1
+                defaults:
+                    audit: restricted
+                    audit-version: latest
+                    enforce: baseline
+                    enforce-version: latest
+                    warn: restricted
+                    warn-version: latest
+                exemptions:
+                    namespaces:
+                        - kube-system
+                    runtimeClasses: []
+                    usernames: []
+                kind: PodSecurityConfiguration
+        auditPolicy:
+            apiVersion: audit.k8s.io/v1
+            kind: Policy
+            rules:
+                - level: Metadata
+    controllerManager:
+        image: registry.k8s.io/kube-controller-manager:v1.36.3
+    proxy:
+        image: registry.k8s.io/kube-proxy:v1.36.3
+    scheduler:
+        image: registry.k8s.io/kube-scheduler:v1.36.3
+    discovery:
+        enabled: true
+        registries:
+            kubernetes:
+                disabled: true
+            service: {}
+    # Etcd specific configuration options.
+    etcd:
+        # The `ca` is the root certificate authority of the PKI.
+        ca:
+            crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJmakNDQVNTZ0F3SUJBZ0lSQUkyeVZoN1kxcU1EYXpCNEsyUk5wUWt3Q2dZSUtvWkl6ajBFQXdJd0R6RU4KTUFzR0ExVUVDaE1FWlhSalpEQWVGdzB5TmpFeU1UQXhNekU1TWpsYUZ3MHpOakV5TURjeE16RTVNamxhTUE4eApEVEFMQmdOVkJBb1RCR1YwWTJRd1dUQVRCZ2NxaGtqT1BRSUJCZ2dxaGtqT1BRTUJCd05DQUFUWTlDQWxta005Cm1vOXpWNktSbFp2dDVRYVVCRWNyem5RT1ZCOWhHVDEvREluTTk0NFpmcjgyQ1VuU0YybXpZa09RZWZPSXJDNncKSTlpeWlkbmRLV3NWbzJFd1h6QU9CZ05WSFE4QkFmOEVCQU1DQW9Rd0hRWURWUjBsQkJZd0ZBWUlLd1lCQlFVSApBd0VHQ0NzR0FRVUZCd01DTUE4R0ExVWRFd0VCL3dRRk1BTUJBZjh3SFFZRFZSME9CQllFRk5HM0FmVVZVYjk2CmdweXJtVWhIV1Y4Z21UZVZNQW9HQ0NxR1NNNDlCQU1DQTBnQU1FVUNJUURWY0ovVnlkUVUrZ2FKRWQ0SG53OTMKaEFRRjNZL2RVelczM0Ezd2hYYVlId0lnRGhSNjYxcnhZN01uLzBVa1BOMmFDKzZMZWlLQTQ3cXJXaXlnb1pMVwpEOXc9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K
+            key: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSUxaaXI5azgxQy9uUms5L2NPZVlTSHNESTBiMkVpd1ErS1RYWm5JSndyQ3VvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFMlBRZ0pacERQWnFQYzFlaWtaV2I3ZVVHbEFSSEs4NTBEbFFmWVJrOWZ3eUp6UGVPR1g2LwpOZ2xKMGhkcHMySkRrSG56aUt3dXNDUFlzb25aM1NsckZRPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=
+        
+        # # The container image used to create the etcd service.
+        # image: registry.k8s.io/etcd:v3.7.4
+
+        # # The `advertisedSubnets` field configures the networks to pick etcd advertised IP from.
+        # advertisedSubnets:
+        #     - 10.0.0.0/8
+    
+    # # External cloud provider configuration.
+    # externalCloudProvider:
+    #     enabled: true # Enable external cloud provider.
+    #     # A list of urls that point to additional manifests for an external cloud provider.
+    #     manifests:
+    #         - https://raw.githubusercontent.com/kubernetes/cloud-provider-aws/v1.20.0-alpha.0/manifests/rbac.yaml
+    #         - https://raw.githubusercontent.com/kubernetes/cloud-provider-aws/v1.20.0-alpha.0/manifests/aws-cloud-controller-manager-daemonset.yaml
+
+    # # Settings for admin kubeconfig generation.
+    # adminKubeconfig:
+    #     certLifetime: 1h0m0s # Admin kubeconfig certificate lifetime (default is 1 year).
+---
+apiVersion: v1alpha1
+kind: HostnameConfig
+auto: stable # A method to automatically generate a hostname for the machine.
+
+# # A static hostname to set for the machine.
+# hostname: controlplane1
+# hostname: controlplane1.example.org
+---
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: net0 # Alias for the link.
+# Selector to match the link to alias.
+selector:
+    match: link.driver == "virtio_net" # The Common Expression Language (CEL) expression to match the link.
+---
+apiVersion: v1alpha1
+kind: DHCPv4Config
+name: net0 # Name of the link (interface).
+
+# # Raw value of the DUID to use as client identifier.
+# duidRaw: 00:01:00:01:23:45:67:89:ab:cd:ef:01:23:45

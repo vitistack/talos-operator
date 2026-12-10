@@ -19,6 +19,9 @@ MEMORY="${TALOS_LOCAL_MEMORY:-4GiB}"
 SCHEMATIC="${TALOS_LOCAL_SCHEMATIC:-376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba}"
 FACTORY="${TALOS_LOCAL_FACTORY:-factory.talos.dev}"
 STATE="${TALOS_LOCAL_STATE:-$here/.state}"
+# VM state holds QEMU's Unix sockets, whose paths must stay under 108 bytes, so it
+# can't live deep inside a checkout.
+CLUSTERS="${TALOS_LOCAL_CLUSTERS:-$HOME/.talos/clusters}"
 
 TALOSCONFIG_PATH="$STATE/talosconfig"
 KUBECONFIG_PATH="$STATE/kubeconfig"
@@ -40,6 +43,7 @@ Settings (environment, with defaults):
   TALOS_LOCAL_CIDR=$CIDR  TALOS_LOCAL_CPUS=$CPUS  TALOS_LOCAL_MEMORY=$MEMORY
   TALOS_LOCAL_SCHEMATIC=$SCHEMATIC
   TALOS_LOCAL_FACTORY=$FACTORY  TALOS_LOCAL_STATE=$STATE
+  TALOS_LOCAL_CLUSTERS=$CLUSTERS
 EOF
 }
 
@@ -73,6 +77,17 @@ node_ips() {
 cp_ips() { node_ips 0 "$CPS"; }
 worker_ips() { node_ips "$CPS" "$WORKERS"; }
 
+# own_configs hands the root-written configs to the user, also after a failed
+# create, so status and talosctl can still read them.
+own_configs() {
+	local f
+	for f in "$TALOSCONFIG_PATH" "$KUBECONFIG_PATH"; do
+		if sudo test -e "$f"; then
+			sudo chown "$(id -u):$(id -g)" "$f"
+		fi
+	done
+}
+
 check_prereqs() {
 	command -v talosctl >/dev/null || die "talosctl not found"
 	talosctl cluster create qemu --help >/dev/null 2>&1 ||
@@ -84,18 +99,51 @@ check_prereqs() {
 	Darwin/arm64) ;;
 	*) die "unsupported platform $(uname -s)/$(uname -m); need Linux with KVM or Apple Silicon" ;;
 	esac
+	local socket="$CLUSTERS/$NAME/$NAME-controlplane-$CPS.monitor"
+	((${#socket} < 108)) ||
+		die "QEMU socket path $socket is ${#socket} bytes (max 107); shorten TALOS_LOCAL_CLUSTERS or TALOS_LOCAL_NAME"
+}
+
+# bridge_name mirrors talosctl's naming (pkg/provision/providers/vm/network_linux.go).
+bridge_name() {
+	echo "talos$(printf %s "$NAME" | sha256sum | cut -c1-8)"
+}
+
+# firewalld's default zone drops the VMs' DHCP requests (sent from 0.0.0.0), so
+# the nodes never get an IP. Trust the bridge for this boot (runtime only).
+trust_bridge() {
+	systemctl is-active --quiet firewalld 2>/dev/null || return 0
+	sudo firewall-cmd --quiet --zone=trusted --add-interface="$(bridge_name)"
+}
+
+untrust_bridge() {
+	systemctl is-active --quiet firewalld 2>/dev/null || return 0
+	sudo firewall-cmd --quiet --zone=trusted --remove-interface="$(bridge_name)" 2>/dev/null || true
 }
 
 cmd_up() {
 	check_prereqs
 	[[ -e "$TALOSCONFIG_PATH" ]] && die "cluster state exists in $STATE; run '$0 down' first"
 	mkdir -p "$STATE"
+	if [[ "$(uname -s)" == Linux ]]; then
+		trust_bridge
+	fi
 
 	# QEMU networking needs root. KUBECONFIG keeps talosctl from merging into
 	# root's or your own kubeconfig.
+	sudo -v
+	# talosctl writes the talosconfig minutes before create returns; hand it over
+	# as soon as it exists so status works during bring-up. sudo -n never prompts
+	# from the background.
+	(
+		until sudo -n test -e "$TALOSCONFIG_PATH"; do sleep 2; done
+		sudo -n chown "$(id -u):$(id -g)" "$TALOSCONFIG_PATH"
+	) &
+	watcher=$!
+	trap 'kill "$watcher" 2>/dev/null || true; own_configs' EXIT
 	sudo env KUBECONFIG="$KUBECONFIG_PATH" talosctl cluster create qemu \
 		--name "$NAME" \
-		--state "$STATE/clusters" \
+		--state "$CLUSTERS" \
 		--talos-version "$FROM" \
 		--kubernetes-version "$K8S" \
 		--schematic-id "$SCHEMATIC" \
@@ -108,8 +156,6 @@ cmd_up() {
 		--memory-workers "$MEMORY" \
 		--talosconfig-destination "$TALOSCONFIG_PATH"
 
-	sudo chown "$(id -u):$(id -g)" "$TALOSCONFIG_PATH" "$KUBECONFIG_PATH"
-
 	echo
 	echo "Cluster $NAME is up. Next:"
 	echo "  eval \"\$($0 env)\""
@@ -117,8 +163,11 @@ cmd_up() {
 }
 
 cmd_down() {
-	if [[ -d "$STATE/clusters/$NAME" ]]; then
-		sudo talosctl cluster destroy --name "$NAME" --state "$STATE/clusters" --force
+	if sudo test -d "$CLUSTERS/$NAME"; then
+		sudo talosctl cluster destroy --name "$NAME" --state "$CLUSTERS" --force
+	fi
+	if [[ "$(uname -s)" == Linux ]]; then
+		untrust_bridge
 	fi
 	sudo rm -rf "$STATE"
 }
@@ -137,6 +186,7 @@ EOF
 
 cmd_status() {
 	[[ -e "$TALOSCONFIG_PATH" ]] || die "no cluster state in $STATE; run '$0 up' first"
+	[[ -r "$TALOSCONFIG_PATH" ]] || die "$TALOSCONFIG_PATH is not readable; run: sudo chown $(id -u):$(id -g) $TALOSCONFIG_PATH"
 	export TALOSCONFIG="$TALOSCONFIG_PATH" KUBECONFIG="$KUBECONFIG_PATH"
 
 	local cps all
@@ -156,6 +206,10 @@ cmd_status() {
 	talosctl -n "$cps" etcd status || true
 	echo
 	echo "== Kubernetes nodes"
+	if [[ ! -e "$KUBECONFIG_PATH" ]]; then
+		echo "no kubeconfig; cluster create did not finish"
+		return
+	fi
 	kubectl get nodes -o wide || true
 }
 
