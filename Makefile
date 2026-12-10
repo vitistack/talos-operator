@@ -60,8 +60,13 @@ vet: ## Run go vet against code.
 	go vet ./...
 
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+test: manifests generate fmt vet setup-envtest common-crds ## Run tests.
+	COMMON_CRDS_DIR="$(COMMON_CRDS_DIR)" KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+
+.PHONY: test-integration
+test-integration: manifests generate setup-envtest common-crds ## Run only the Ginkgo/envtest suites.
+	COMMON_CRDS_DIR="$(COMMON_CRDS_DIR)" KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
+	go test $$(grep -rl --include=*_test.go 'RunSpecs' . | xargs -n1 dirname | sort -u | grep -v /e2e) -run 'TestControllers' -v -ginkgo.v
 
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
@@ -163,6 +168,11 @@ install: manifests kustomize ## Install CRDs into the K8s cluster specified in ~
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" apply -f -; else echo "No CRDs to install; skipping."; fi
 
+.PHONY: install-vitistack-crds
+install-vitistack-crds: ## Install the VitiStack CRDs from the vitistack/common version in go.mod (or a go.work checkout) into the K8s cluster specified in ~/.kube/config.
+	go mod download $(COMMON_MODULE)
+	"$(KUBECTL)" apply --server-side -f "$$(go list -m -f '{{.Dir}}' $(COMMON_MODULE))/crds"
+
 .PHONY: uninstall
 uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
@@ -206,6 +216,13 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   [ -n "$$v" ] || { echo "Set ENVTEST_K8S_VERSION manually (k8s.io/api replace has no tag)" >&2; exit 1; }; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
+## CRDs from the vitistack/common module version in go.mod, for envtest.
+## GOWORK=off ignores a local go.work; to test unpushed CRDs, run e.g.
+## make test COMMON_CRDS_DIR=../common/crds
+COMMON_MODULE ?= github.com/vitistack/common
+COMMON_VERSION ?= $(shell GOWORK=off go list -m -f '{{.Version}}' $(COMMON_MODULE))
+COMMON_CRDS_DIR ?= $(LOCALBIN)/common-crds/$(COMMON_VERSION)
+
 GOLANGCI_LINT_VERSION ?= v2.16.0
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
@@ -216,6 +233,15 @@ $(KUSTOMIZE): $(LOCALBIN)
 controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.
 $(CONTROLLER_GEN): $(LOCALBIN)
 	$(call go-install-tool,$(CONTROLLER_GEN),sigs.k8s.io/controller-tools/cmd/controller-gen,$(CONTROLLER_TOOLS_VERSION))
+
+.PHONY: common-crds
+common-crds: ## Copy the CRDs from the vitistack/common version in go.mod.
+	@test -d "$(COMMON_CRDS_DIR)" || { \
+		GOWORK=off go mod download $(COMMON_MODULE) && \
+		src=$$(GOWORK=off go list -m -f '{{.Dir}}' $(COMMON_MODULE)) && \
+		mkdir -p "$(COMMON_CRDS_DIR)" && \
+		cp "$$src"/crds/*.yaml "$(COMMON_CRDS_DIR)"/ ; \
+	}
 
 .PHONY: setup-envtest
 setup-envtest: envtest ## Download the binaries required for ENVTEST in the local bin directory.
