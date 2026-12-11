@@ -19,6 +19,8 @@ MEMORY="${TALOS_LOCAL_MEMORY:-4GiB}"
 SCHEMATIC="${TALOS_LOCAL_SCHEMATIC:-376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba}"
 FACTORY="${TALOS_LOCAL_FACTORY:-factory.talos.dev}"
 STATE="${TALOS_LOCAL_STATE:-$here/.state}"
+# Absolute, because up runs talosctl from inside it.
+case "$STATE" in /*) ;; *) STATE="$PWD/$STATE" ;; esac
 # VM state holds QEMU's Unix sockets, whose paths must stay under 108 bytes, so it
 # can't live deep inside a checkout.
 CLUSTERS="${TALOS_LOCAL_CLUSTERS:-$HOME/.talos/clusters}"
@@ -81,7 +83,7 @@ worker_ips() { node_ips "$CPS" "$WORKERS"; }
 # create, so status and talosctl can still read them.
 own_configs() {
 	local f
-	for f in "$TALOSCONFIG_PATH" "$KUBECONFIG_PATH"; do
+	for f in "$TALOSCONFIG_PATH" "$KUBECONFIG_PATH" "$STATE/controlplane.yaml" "$STATE/worker.yaml"; do
 		if sudo test -e "$f"; then
 			sudo chown "$(id -u):$(id -g)" "$f"
 		fi
@@ -141,6 +143,9 @@ cmd_up() {
 	) &
 	watcher=$!
 	trap 'kill "$watcher" 2>/dev/null || true; own_configs' EXIT
+	# talosctl writes controlplane.yaml and worker.yaml, which hold the
+	# cluster's secrets, to its working directory.
+	cd "$STATE"
 	sudo env KUBECONFIG="$KUBECONFIG_PATH" talosctl cluster create qemu \
 		--name "$NAME" \
 		--state "$CLUSTERS" \
