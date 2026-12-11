@@ -106,6 +106,12 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
   (e.g. triggered by our own status write) would drain, install, and reboot
   again. The boot ID is the only signal that tells the two apart.
 - `ready` stays true while `rebooting`: never gate on Ready without the stage.
+- Rollback (Talos v1.14.7 source): the installer switches the boot entry, then
+  sets the META `Upgrade` fallback tag. A failed install leaves the old entry.
+  On the new boot, a fatal machined error, including services not up within
+  `BootTimeout` (70 min), reverts to the old entry and reboots. The tag is
+  dropped once the node is running and ready; a node running but never ready
+  keeps the tag and no automatic revert happens.
 - A second `Reboot` while one runs is a no-op: the RPC returns success and the
   sequence fails with `ErrLocked`, only logged (Talos v1.14.7 source).
 

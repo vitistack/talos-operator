@@ -12,7 +12,8 @@ returns Ready on the old version, which would loop forever.
 boot ID, and the installed version in `status.upgrade`; it does not reboot.
 Later passes on the same boot ID forfeit etcd leadership and call `Reboot`
 while the node is running (Talos ignores a second reboot), otherwise wait. New
-boot on the installed version: clear the record. New boot on another version
+boot on the installed version: clear the record once ready,
+as Talos drops its fallback then. New boot on another version
 while the spec still asks for the installed one: `FatalError`, node stays
 cordoned.
 
