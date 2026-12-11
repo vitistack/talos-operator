@@ -60,6 +60,7 @@ const (
 	reasonUpgradingControlPlane = "UpgradingControlPlane"
 	reasonNodeUnreachable       = "NodeUnreachable"
 	reasonDrainingNode          = "DrainingNode"
+	reasonRebootingNode         = "RebootingNode"
 	reasonWorkloadUnreachable   = "WorkloadUnreachable"
 	reasonTransientError        = "TransientError"
 	reasonUpgradeCompleted      = "Completed"
@@ -122,6 +123,8 @@ type NodeInfo struct {
 	// NodeName is the node's hostname, which Talos registers as its
 	// Kubernetes Node name.
 	NodeName string
+	// BootID changes every time the node boots.
+	BootID string
 	// TalosVersion is normalised by the implementation, e.g. "v1.14.7".
 	TalosVersion string
 	// Ready is true when all Talos services are healthy, etcd included on
@@ -287,6 +290,7 @@ type controlPlaneNode struct {
 	name     string
 	ip       string
 	nodeName string
+	bootID   string
 }
 
 // upgradeControlPlanes upgrades one control plane node at a time, in place and
@@ -320,6 +324,7 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	// ensure every machine has IP addresses and is ready
 	// then take tally of what machines are done
 	var pending, upgraded []controlPlaneNode
+	var installed *controlPlaneNode
 	for i := range machines.Items {
 		m := &machines.Items[i]
 		ip := machineIP(m)
@@ -336,17 +341,52 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 				Err:     fmt.Errorf("reading talos node %s: %w", m.Name, err),
 			}
 		}
+		// status.upgrade records an install that has not booted yet. A node
+		// keeps reporting the old version as running and ready for a few
+		// seconds after Reboot returns; only its boot ID tells.
+		recorded := false
+		if u := kubernetesCluster.Status.Upgrade; u != nil && u.Machine == m.Name {
+			switch {
+			case info.BootID == u.BootID && info.State != NodeStateRunning:
+				statusPatch.SetCondition(upgradingCondition(reasonRebootingNode, "Waiting for control plane node "+m.Name+" to reboot"))
+				return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+			case info.BootID == u.BootID:
+				// Installed but maybe not rebooted yet. Another target version
+				// is installed over by treating the node as pending.
+				recorded = u.TalosVersion == talosVersion
+			case info.State == NodeStateRunning:
+				if u.TalosVersion == talosVersion && info.TalosVersion != talosVersion {
+					return false, ctrl.Result{}, &RejectedError{
+						Message: "Control plane node " + m.Name + " booted Talos " + info.TalosVersion + " instead of " + talosVersion + "; Talos rolled back the upgrade",
+					}
+				}
+				// Talos drops its fallback boot entry only once the node is
+				// running and ready; until then it may still roll back.
+				if info.Ready {
+					statusPatch.Status().Upgrade = nil
+				}
+			}
+		}
 		if info.State != NodeStateRunning || !info.Ready {
 			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane node "+m.Name+" to be running and ready"))
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 
-		n := controlPlaneNode{name: m.Name, ip: ip, nodeName: info.NodeName}
-		if info.TalosVersion == talosVersion {
+		n := controlPlaneNode{name: m.Name, ip: ip, nodeName: info.NodeName, bootID: info.BootID}
+		switch {
+		case recorded:
+			installed = &n
+		case info.TalosVersion == talosVersion:
 			upgraded = append(upgraded, n)
-		} else {
+		default:
 			pending = append(pending, n)
 		}
+	}
+
+	// Finish the node we installed before touching any other.
+	if installed != nil {
+		res, err := r.rebootControlPlane(ctx, statusPatch, talosconfig, *installed, talosVersion)
+		return false, res, err
 	}
 
 	// Upgraded nodes are back and ready; give them their workloads back before
@@ -382,8 +422,11 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	return false, res, err
 }
 
-// upgradeControlPlane takes one control plane node through drain, install,
-// etcd leadership handover, and reboot. A pass that drains with pods left stops there and checks again later.
+// upgradeControlPlane drains one control plane node and installs talosVersion
+// on it. It records the install in status.upgrade and leaves the reboot to a
+// later pass, so the record is stored before the node goes down and a pass
+// right after the reboot never installs again. A pass that drains with pods
+// left stops there and checks again later.
 func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, statusPatch *kcStatusPatch, talosconfig, kubeconfig []byte, target controlPlaneNode, talosVersion string) (ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 
@@ -408,14 +451,24 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 			Err:     fmt.Errorf("upgrading talos node %s: %w", target.name, err),
 		}
 	}
-	log.Info("Installed Talos on control plane node", "machine", target.name, "version", talosVersion)
 
-	// Reboot in the same pass: Talos has no state that says a new version is
-	// installed, so a later pass could not tell. If the reboot fails, the next
-	// pass installs again and retries it.
-	// TODO: check
+	log.Info("Installed Talos on control plane node", "machine", target.name, "version", talosVersion)
+	statusPatch.Status().WithUpgrade(vitistackv1alpha1ac.KubernetesClusterUpgradeStatus().
+		WithMachine(target.name).
+		WithBootID(target.bootID).
+		WithTalosVersion(talosVersion))
+	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Installed Talos "+talosVersion+" on control plane node "+target.name))
+	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+}
+
+// rebootControlPlane hands over etcd leadership and reboots a control plane
+// node whose install is recorded in status.upgrade. Passes before the node
+// leaves the running stage call it again; Talos ignores a reboot while one runs.
+func (r *KubernetesClusterReconciler) rebootControlPlane(ctx context.Context, statusPatch *kcStatusPatch, talosconfig []byte, target controlPlaneNode, talosVersion string) (ctrl.Result, error) {
+	log := logr.FromContextAsSlogLogger(ctx)
+
 	// Hand over etcd leadership right before the reboot so it does not return
-	// to this node during the install.
+	// to this node in between.
 	if err := r.Talos.ForfeitEtcdLeadership(ctx, talosconfig, target.ip); err != nil {
 		return ctrl.Result{}, &stepError{
 			Reason:  reasonNodeUnreachable,
@@ -432,7 +485,7 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 	}
 
 	log.Info("Rebooted control plane node into new Talos version", "machine", target.name, "version", talosVersion)
-	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Rebooting control plane node "+target.name+" into Talos "+talosVersion))
+	statusPatch.SetCondition(upgradingCondition(reasonRebootingNode, "Rebooting control plane node "+target.name+" into Talos "+talosVersion))
 	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }
 
