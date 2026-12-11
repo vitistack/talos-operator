@@ -185,6 +185,8 @@ working on the matching code:
 - `go-design`: interface ownership, construction, naming, signatures, and a
   self-review checklist. Load it before writing or proposing any new or changed
   Go type, interface, package, or constructor, including sketches in chat.
+- `adr`: when and how to record a minimal ADR in `docs/adrs/` once a pivotal
+  design decision is settled, and how to supersede one.
 
 Rules that are easy to miss:
 
