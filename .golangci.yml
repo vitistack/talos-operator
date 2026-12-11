@@ -35,6 +35,38 @@ linters:
           deny:
             - pkg: sort
               desc: Should be replaced with slices package
+        # Package boundaries from docs/ARCHITECTURE.md: the controller owns the
+        # interfaces and domain types; adapters depend inward on it.
+        controller-boundary:
+          files:
+            - "**/internal/controller/**/*.go"
+          deny:
+            - pkg: github.com/siderolabs/talos
+              desc: Talos SDK types stay in internal/talos
+            - pkg: github.com/vitistack/talos-operator/internal/talos
+              desc: The controller depends on its own interfaces, not adapters
+            - pkg: github.com/vitistack/talos-operator/internal/workload
+              desc: The controller depends on its own interfaces, not adapters
+            - pkg: k8s.io/client-go/kubernetes$
+              desc: Workload cluster access stays in internal/workload
+        workload-boundary:
+          files:
+            - "**/internal/workload/**/*.go"
+          deny:
+            - pkg: github.com/siderolabs/talos
+              desc: internal/workload is provider-neutral
+            - pkg: github.com/vitistack/talos-operator/internal/talos
+              desc: Adapters do not depend on each other
+            - pkg: sigs.k8s.io/controller-runtime
+              desc: Adapters do not depend on controller-runtime
+        talos-boundary:
+          files:
+            - "**/internal/talos/**/*.go"
+          deny:
+            - pkg: github.com/vitistack/talos-operator/internal/workload
+              desc: Adapters do not depend on each other
+            - pkg: sigs.k8s.io/controller-runtime
+              desc: Adapters do not depend on controller-runtime
     revive:
       rules:
         - name: comment-spacings

@@ -31,7 +31,8 @@ internal/controller/vitistack         internal/talos      (Talos gRPC + config g
 The controller package owns both the interfaces and the domain types they use,
 and never imports `internal/talos` or `internal/workload`. Both adapters
 implement the interfaces and depend inward on the controller package. `cmd/main`
-is the only place that wires them together.
+is the only place that wires them together. `make lint` enforces these import
+rules with depguard (see `.golangci.yml`).
 
 There is no separate `core` package: with domain types used only by the
 reconciler and its adapters, a neutral package adds indirection without removing
@@ -69,7 +70,16 @@ coupling.
    Control planes are upgraded in place. Since Talos 1.13 the upgrade API only
    installs, so the reconciler waits until every control plane is ready (etcd
    included), then drains the node through `WorkloadClient` (PDBs respected),
-   installs, reboots, and uncordons it once it is back.
+   installs, reboots, and uncordons it once it is back. Nodes older than Talos
+   1.13 are rejected; there is no fallback to the legacy upgrade API, whose
+   drain, reboot, and etcd lock would conflict with these steps.
+   A version upgrade keeps each node's schematic: the adapter reads the node's
+   `machine.install.image` and changes only the tag, so clusters may mix
+   schematics. Changing a schematic is a separate, later input from the spec
+   (cluster default with a node pool override) that the controller passes
+   through without interpreting.
+   The reconciler drains and uncordons by `NodeInfo.NodeName`, the hostname
+   Talos registers as the Kubernetes Node name, never by the `Machine` name.
    Workers are surged and replaced: the new node installs the desired version
    from its machine config, and the old node is drained through
    `WorkloadClient` (PDBs are waited on, never forced). Don't reimplement what
@@ -78,6 +88,13 @@ coupling.
    etcd quorum checks, one-at-a-time scale-down and upgrades, conditions,
    requeue delays) lives in `internal/controller/vitistack`. Adapters only
    execute single-operation mechanics and map errors.
+9. **One operator per provider.** Another OS or Kubernetes distribution gets
+   its own operator, selected by `spec.cluster.provider`, not another adapter
+   here. So the controller may use Talos names, but `internal/workload` stays
+   provider-neutral: no Talos imports, and the Nodes it cordons are marked
+   with `vitistack.io/cordoned-by: <operator name>` so `Uncordon` only undoes
+   its own cordons. When a second operator needs it, the workload client moves
+   to `vitistack/common` together with `RetryError` and `RejectedError`.
 
 ## Reconcile pipeline
 
@@ -117,8 +134,9 @@ needs to wait or has performed a state-mutating external action:
 | `Bootstrap`: already bootstrapped | `nil` (idempotent success) |
 | `Unavailable`, `DeadlineExceeded`, `EOF`, connection refused | `*RetryError{RetryAfter: ...}` |
 | `InvalidArgument`, `FailedPrecondition`, incompatible version | `*RejectedError{Message: ...}` |
-| `Upgrade`: request accepted | `nil`; progress is observed through `Node` |
-| `Upgrade`: Talos etcd pre-checks fail (plain error, no gRPC code) | wrapped `error` (controller backs off) |
+| `Upgrade`: install stream ends with exit code 0 | `nil`; the caller reboots next |
+| `Upgrade`: install stream ends with a non-zero exit code | wrapped `error` (controller backs off) |
+| `Upgrade`: node runs Talos older than 1.13 | `*RejectedError{Message: ...}` |
 | Anything else | wrapped `error` (controller backs off) |
 
 - Every RPC uses a caller `ctx` bounded by the adapter's configured timeout.
