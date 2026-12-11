@@ -15,21 +15,11 @@ uses unstructured Get+Update, so it preserves unknown fields.)
 - Replaces v1's `upgrade.vitistack.io/talos-target` annotation.
 - Open: observed version in status, or a condition only?
 
-## 2. `status.upgrade`: the node being upgraded
+## 2. `status.upgrade`: dropped
 
-Talos `Upgrade` returns before the node leaves `Running`. If the etcd leader
-moves in that window, v2's leader-last selection picks a second control plane
-(reproduced in `TestHandleUpdateNeverUpgradesTwoNodes`). Persist the target:
-
-```yaml
-status:
-  upgrade:
-    node: cp-0
-    talosVersion: v1.14.7
-```
-
-Set on `Upgrade`, cleared once the node is Ready on the target version. Only v2
-writes it, via server-side apply.
+Proposed to pin the upgrade target. Not needed: targets are picked in name
+order and etcd leadership is forfeited before reboot
+([ADR 0008](adrs/0008-forfeit-etcd-leadership.md)).
 
 ## 3. Talos API address on `Machine`
 

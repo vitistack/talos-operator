@@ -82,7 +82,7 @@ the first node's etcd member already looks unhealthy. Experiment 4 in
 - A second `Upgrade` call while one is running: what error and code?
 - `Upgrade` on a control plane while another control plane is down: the exact
   error from the etcd pre-check.
-- Etcd leader before, during, and after upgrading a follower and the leader.
+- Etcd leader before and after `EtcdForfeitLeadership` on a follower and the leader.
 - Error/code when the node is unreachable (powered off) and during reboot.
 
 ### 3. Talos adapter (`internal/talos`), test-first
@@ -91,7 +91,8 @@ Per the `talos-adapters` skill: a stateless `*talos.Client`, with talosconfig
 and node IP per call, a per-call timeout, and the client closed every call.
 
 - `Node`: MachineStatus (COSI `runtime.MachineStatus`) + Version → `NodeInfo`.
-- `EtcdLeader`: etcd status across the control-plane IPs → leader IP.
+- `ForfeitEtcdLeadership`: `EtcdForfeitLeadership` on the node; "only one
+  member" → nil.
 - `Upgrade`: installer image from config + version; map errors
   (Unavailable/DeadlineExceeded → `RetryError`; FailedPrecondition and
   InvalidArgument → `RejectedError`; etcd pre-check failure → wrapped error).

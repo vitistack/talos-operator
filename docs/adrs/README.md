@@ -1,0 +1,15 @@
+# Architecture decision records
+
+One file per decision: context, decision, consequences. Supersede a decision
+with a new ADR; don't rewrite an accepted one.
+
+| ADR | Decision |
+|---|---|
+| [0001](0001-upgrade-strategy.md) | Control planes in place, workers surge-and-replace |
+| [0002](0002-talos-lifecycle-upgrade-api.md) | Talos LifecycleService upgrade; operator drains and reboots |
+| [0003](0003-package-boundaries.md) | Consumer-owned interfaces; one operator per provider |
+| [0004](0004-error-handling-once-per-phase.md) | Errors handled once per phase |
+| [0005](0005-installer-image-schematic.md) | Version upgrades keep each node's schematic |
+| [0006](0006-node-identity-and-cordon.md) | Drain by Talos hostname; own cordon marker |
+| [0007](0007-state-in-status-not-secrets.md) | Secrets hold credentials only |
+| [0008](0008-forfeit-etcd-leadership.md) | Forfeit etcd leadership; name-order targets |
