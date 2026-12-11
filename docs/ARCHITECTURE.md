@@ -90,7 +90,7 @@ coupling.
    every control plane runs the target: the new node installs the desired
    version from its machine config, and the old node is drained through
    `WorkloadClient` (PDBs are waited on, never forced). The surge `Machine` is
-   an allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>`
+   an allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>` (at most 32 bytes)
    and annotated `vitistack.io/replaces: <old Machine>`. v2 touches worker
    `Machine`s only on clusters annotated
    `vitistack.io/managed-by: talos-operator-v2` (ADRs 0012-0015). Don't
