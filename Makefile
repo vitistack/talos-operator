@@ -129,9 +129,11 @@ talos-local-down: ## Destroy the local Talos QEMU cluster.
 build: manifests generate fmt vet ## Build manager binary.
 	go build -o bin/manager cmd/main.go
 
+CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS ?= 30
+
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
-	go run ./cmd/main.go
+	CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS=$(CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS) go run ./cmd/main.go
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.

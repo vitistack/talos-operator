@@ -63,6 +63,9 @@ spec:
         args:
           - --leader-elect
           - --health-probe-bind-address=:8081
+        env:
+        - name: CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS
+          value: "30"
         image: controller:latest
         name: manager
         ports:
