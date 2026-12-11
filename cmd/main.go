@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -41,6 +42,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	vitictrl "github.com/vitistack/talos-operator/internal/controller/vitistack"
+	"github.com/vitistack/talos-operator/internal/talos"
+	"github.com/vitistack/talos-operator/internal/workload"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -206,6 +209,16 @@ func main() {
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Config: *controllerConfig,
+		Talos: talos.NewClient(talos.Config{
+			RPCTimeout:     30 * time.Second,
+			InstallTimeout: 10 * time.Minute,
+			RetryAfter:     15 * time.Second,
+		}),
+		Workload: workload.NewClient(workload.Config{
+			Timeout:    30 * time.Second,
+			RetryAfter: 15 * time.Second,
+			CordonedBy: "talos-operator",
+		}),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "kubernetescluster")
 		os.Exit(1)
