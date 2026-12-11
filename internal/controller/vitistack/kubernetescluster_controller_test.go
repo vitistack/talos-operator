@@ -17,11 +17,14 @@ limitations under the License.
 package vitistack
 
 import (
+	"bytes"
+
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -32,26 +35,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		ns := &corev1.Namespace{GenerateName: "kc-"}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 
-		cluster := &vitistackv1alpha1.KubernetesCluster{
-			Name: "cluster", Namespace: ns.Name, Finalizers: []string{finalizerName},
-			Spec: vitistackv1alpha1.KubernetesClusterSpec{
-				Cluster: vitistackv1alpha1.KubernetesClusterSpecData{
-					ClusterUID: "00000000-0000-0000-0000-000000000001", ClusterId: testClusterID,
-					Provider: testProvider, Datacenter: "dc", Region: "r", Zone: "z", Project: "p",
-					Workspace: "w", Workorder: "wo", Environment: "dev", NetworkNamespaceName: "nn",
-					OSVersion: testTalosVersion,
-				},
-				Topology: vitistackv1alpha1.KubernetesClusterSpecTopology{
-					Version: "1.36.3",
-					ControlPlane: vitistackv1alpha1.KubernetesClusterSpecControlPlane{
-						Replicas: 1, Version: "1.36.3", Provider: testProvider, MachineClass: "local",
-						Metadata: vitistackv1alpha1.KubernetesClusterSpecMetadataDetails{Labels: map[string]string{}, Annotations: map[string]string{}},
-						Storage:  []vitistackv1alpha1.KubernetesClusterStorage{},
-					},
-					Workers: vitistackv1alpha1.KubernetesClusterWorkers{NodePools: []vitistackv1alpha1.KubernetesClusterNodePool{}},
-				},
-			},
-		}
+		cluster := envtestCluster(ns.Name)
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
 
 		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: &fakeTalos{}, Workload: &fakeWorkload{}}
@@ -63,4 +47,102 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &got)).To(Succeed())
 		Expect(got.Status.Conditions).To(ContainElement(HaveField("Reason", reasonWaitingForCredentials)))
 	})
+
+	It("creates one surge machine for the outdated worker of a managed cluster and waits for it", func() {
+		ns := &corev1.Namespace{GenerateName: "kc-"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			Name: testClusterID, Namespace: ns.Name,
+			Data: map[string][]byte{talosconfigKey: []byte("talosconfig"), kubeconfigKey: []byte("kubeconfig")},
+		})).To(Succeed())
+
+		cluster := envtestCluster(ns.Name)
+		cluster.Annotations = map[string]string{vitistackv1alpha1.ManagedByAnnotation: managedByV2}
+		cluster.Spec.Topology.Workers.NodePools = []vitistackv1alpha1.KubernetesClusterNodePool{{
+			Name: "a", MachineClass: "local", Provider: testProvider, Version: testK8sVersion, Replicas: 2,
+			Autoscaling: vitistackv1alpha1.KubernetesClusterAutoscalingSpec{ScalingRules: []string{}},
+			Metadata:    vitistackv1alpha1.KubernetesClusterSpecMetadataDetails{Labels: map[string]string{}, Annotations: map[string]string{}},
+			Taint:       []vitistackv1alpha1.KubernetesClusterTaint{},
+			Storage:     []vitistackv1alpha1.KubernetesClusterStorage{},
+		}}
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+
+		for _, m := range []*vitistackv1alpha1.Machine{
+			machine(cp0, controlPlaneRole, cp0IP),
+			worker("wrk-current", "a", wrk0IP, 0),
+			worker("wrk-outdated", "a", wrk1IP, 0),
+		} {
+			m.Namespace = ns.Name
+			m.Spec.Provider = vitistackv1alpha1.MachineProviderTypeKubevirt
+			status := m.Status
+			Expect(k8sClient.Create(ctx, m)).To(Succeed())
+			m.Status = status
+			Expect(k8sClient.Status().Update(ctx, m)).To(Succeed())
+		}
+
+		talos := &fakeTalos{nodes: map[string]NodeInfo{
+			cp0IP:  running(cp0Node, testTalosVersion),
+			wrk0IP: running("wrk-current", testTalosVersion),
+			wrk1IP: running("wrk-outdated", oldTalosVersion),
+		}}
+		r := &KubernetesClusterReconciler{
+			Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, Workload: &fakeWorkload{},
+			Rand: bytes.NewReader([]byte{0xd3, 0x4d, 0xbe, 0xef}),
+		}
+		reconcile := func() ctrl.Result {
+			res, err := r.Reconcile(logr.NewContext(ctx, logr.Discard()), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			Expect(err).NotTo(HaveOccurred())
+			return res
+		}
+		reason := func() string {
+			var got vitistackv1alpha1.KubernetesCluster
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &got)).To(Succeed())
+			for _, c := range got.Status.Conditions {
+				if c.Type == conditionTalosUpgrading {
+					return c.Reason
+				}
+			}
+			return ""
+		}
+
+		Expect(reconcile()).To(Equal(ctrl.Result{RequeueAfter: requeueUpgradeWait}))
+		Expect(reason()).To(Equal(reasonReplacingWorker))
+
+		var surge vitistackv1alpha1.Machine
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: testClusterID + "-a-d34d"}, &surge)).To(Succeed())
+		Expect(surge.Annotations).To(HaveKeyWithValue(replacesAnnotation, "wrk-outdated"))
+		Expect(metav1.IsControlledBy(&surge, cluster)).To(BeTrue())
+
+		Expect(reconcile()).To(Equal(ctrl.Result{RequeueAfter: requeueUpgradeWait}))
+		Expect(reason()).To(Equal(reasonWaitingForSurgeNode))
+		var machines vitistackv1alpha1.MachineList
+		Expect(k8sClient.List(ctx, &machines, client.InNamespace(ns.Name))).To(Succeed())
+		Expect(machines.Items).To(HaveLen(4))
+		Expect(talos.upgraded).To(BeEmpty())
+	})
 })
+
+// envtestCluster returns a KubernetesCluster that passes CRD validation, with
+// our finalizer, one control plane, and no worker pools.
+func envtestCluster(namespace string) *vitistackv1alpha1.KubernetesCluster {
+	return &vitistackv1alpha1.KubernetesCluster{
+		Name: "cluster", Namespace: namespace, Finalizers: []string{finalizerName},
+		Spec: vitistackv1alpha1.KubernetesClusterSpec{
+			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{
+				ClusterUID: "00000000-0000-0000-0000-000000000001", ClusterId: testClusterID,
+				Provider: testProvider, Datacenter: "dc", Region: "r", Zone: "z", Project: "p",
+				Workspace: "w", Workorder: "wo", Environment: "dev", NetworkNamespaceName: "nn",
+				OSVersion: testTalosVersion,
+			},
+			Topology: vitistackv1alpha1.KubernetesClusterSpecTopology{
+				Version: testK8sVersion,
+				ControlPlane: vitistackv1alpha1.KubernetesClusterSpecControlPlane{
+					Replicas: 1, Version: testK8sVersion, Provider: testProvider, MachineClass: "local",
+					Metadata: vitistackv1alpha1.KubernetesClusterSpecMetadataDetails{Labels: map[string]string{}, Annotations: map[string]string{}},
+					Storage:  []vitistackv1alpha1.KubernetesClusterStorage{},
+				},
+				Workers: vitistackv1alpha1.KubernetesClusterWorkers{NodePools: []vitistackv1alpha1.KubernetesClusterNodePool{}},
+			},
+		},
+	}
+}

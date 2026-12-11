@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Seeds a management cluster (e.g. Kind) with the objects the operator reads
-# for the local Talos QEMU rig in test/local: a KubernetesCluster, one Machine
-# per control plane node, and the credentials Secret.
+# for the local Talos QEMU rig in test/local: a KubernetesCluster whose workers
+# talos-operator-v2 manages, one Machine per node, and the credentials Secret.
 # See docs/talos-local.md.
 set -euo pipefail
 
@@ -17,6 +17,8 @@ MGMT_CONTEXT="${SEED_CONTEXT:-}"
 # SECRET_PREFIX is the operator's own setting; run both with the same value.
 # The Secret keys must match internal/controller/vitistack.
 SECRET="${SECRET_PREFIX:-}$CLUSTER_ID"
+# POOL is the node pool every rig worker belongs to.
+POOL="${SEED_POOL:-workers}"
 
 usage() {
 	cat <<EOF
@@ -24,12 +26,12 @@ Usage: $(basename "$0") <command>
 
 Commands:
   apply              Create or update the namespace, KubernetesCluster, control
-                     plane Machines, and Secret $SECRET
+                     plane and worker Machines, and Secret $SECRET
   upgrade [version]  Set spec.data.osVersion (default: the rig's TO)
   delete             Delete the namespace and everything seeded in it
 
 Settings (environment, with defaults):
-  SEED_NAMESPACE=$NAMESPACE  SEED_CLUSTER_ID=$CLUSTER_ID
+  SEED_NAMESPACE=$NAMESPACE  SEED_CLUSTER_ID=$CLUSTER_ID  SEED_POOL=$POOL
   SEED_KUBECONFIG=$MGMT_KUBECONFIG  SEED_CONTEXT=${MGMT_CONTEXT:-<current context>}
   SECRET_PREFIX=${SECRET_PREFIX:-}  (same variable as the operator)
   Rig settings (TALOS_LOCAL_*) are read through test/local/talos-local.sh env.
@@ -63,8 +65,12 @@ target() {
 cmd_apply() {
 	load_rig
 	target
-	local cps
+	local cps wrks pools="[]"
 	read -ra cps <<<"$CP_IPS"
+	read -ra wrks <<<"${WORKER_IPS:-}"
+	if ((${#wrks[@]} > 0)); then
+		pools="[{name: $POOL, replicas: ${#wrks[@]}, version: \"$K8S\", provider: talos, machineClass: local, autoscaling: {scalingRules: []}, metadata: {labels: {}, annotations: {}}, taint: [], storage: []}]"
+	fi
 
 	k apply -f - <<EOF
 apiVersion: v1
@@ -77,6 +83,8 @@ kind: KubernetesCluster
 metadata:
   name: $CLUSTER_ID
   namespace: $NAMESPACE
+  annotations:
+    vitistack.io/managed-by: talos-operator-v2
 spec:
   data:
     clusterUid: 00000000-0000-0000-0000-000000000001
@@ -100,7 +108,7 @@ spec:
       metadata: {labels: {}, annotations: {}}
       storage: []
     workers:
-      nodePools: []
+      nodePools: $pools
 EOF
 
 	# The rig's kubeconfig and talosconfig may be root-owned files; kubectl
@@ -110,10 +118,22 @@ EOF
 		--from-file=kube.config="$KUBECONFIG" \
 		--dry-run=client -o yaml | k apply -f -
 
-	local i name
+	local i
 	for i in "${!cps[@]}"; do
-		name="cp-$i"
-		k apply -f - <<EOF
+		seed_machine "cp-$i" control-plane "" "${cps[$i]}"
+	done
+	for i in "${!wrks[@]}"; do
+		seed_machine "wrk-$i" worker "$POOL" "${wrks[$i]}"
+	done
+
+	echo "Seeded $NAMESPACE/$CLUSTER_ID with ${#cps[@]} control planes and ${#wrks[@]} workers; start an upgrade with: $0 upgrade"
+}
+
+# seed_machine <name> <role> <pool or ""> <ip> creates a Machine and sets the
+# IP a machine provider would report.
+seed_machine() {
+	local name="$1" role="$2" pool="$3" ip="$4"
+	k apply -f - <<EOF
 apiVersion: vitistack.io/v1alpha1
 kind: Machine
 metadata:
@@ -121,15 +141,14 @@ metadata:
   namespace: $NAMESPACE
   labels:
     vitistack.io/clusterid: $CLUSTER_ID
-    vitistack.io/node-role: control-plane
+    vitistack.io/node-role: $role
+  annotations:
+    vitistack.io/nodepool: "$pool"
 spec:
   provider: talos
 EOF
-		k -n "$NAMESPACE" patch machine "$name" --subresource=status --type=merge \
-			-p "{\"status\":{\"publicIPAddresses\":[\"${cps[$i]}\"]}}"
-	done
-
-	echo "Seeded $NAMESPACE/$CLUSTER_ID with ${#cps[@]} control planes; start an upgrade with: $0 upgrade"
+	k -n "$NAMESPACE" patch machine "$name" --subresource=status --type=merge \
+		-p "{\"status\":{\"publicIPAddresses\":[\"$ip\"]}}"
 }
 
 cmd_upgrade() {

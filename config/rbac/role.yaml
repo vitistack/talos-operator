@@ -41,6 +41,7 @@ rules:
   resources:
   - machines
   verbs:
+  - create
   - get
   - list
   - watch

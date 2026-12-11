@@ -17,9 +17,13 @@ limitations under the License.
 package vitistack
 
 import (
+	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -48,7 +52,11 @@ const (
 
 const (
 	controlPlaneRole = "control-plane"
-	talosconfigKey   = "talosconfig"
+	workerRole       = "worker"
+	// managedByV2 on a KubernetesCluster's managed-by annotation hands its
+	// worker Machines to this operator (ADR 0012).
+	managedByV2    = "talos-operator-v2"
+	talosconfigKey = "talosconfig"
 	// kubeconfigKey is the workload cluster's kubeconfig in the same Secret,
 	// under the key v1 writes.
 	kubeconfigKey = "kube.config"
@@ -65,7 +73,26 @@ const (
 	reasonWorkloadUnreachable   = "WorkloadUnreachable"
 	reasonTransientError        = "TransientError"
 	reasonUpgradeCompleted      = "Completed"
+	reasonWorkersNotManaged     = "WorkersNotManaged"
+	reasonReplacingWorker       = "ReplacingWorker"
+	reasonWaitingForSurgeNode   = "WaitingForSurgeNode"
+	reasonDeletingMachine       = "DeletingMachine"
 )
+
+// Machine annotations the surge Machine sets or clones (ADR 0013).
+// TODO: move these keys to vitistack/common next to NodePoolAnnotation so
+// providers and operators share one definition.
+const (
+	// replacesAnnotation on a surge Machine names the worker Machine it replaces.
+	replacesAnnotation       = "vitistack.io/replaces"
+	bootSourceAnnotation     = "kubevirt.io/boot-source"
+	bootSourceTypeAnnotation = "kubevirt.io/boot-source-type"
+	kubevirtConfigAnnotation = "vitistack.io/kubevirt-config"
+)
+
+// maxMachineName is the longest Machine name kubevirt-operator keeps whole as
+// a NetworkConfiguration name.
+const maxMachineName = 32
 
 // TalosUpgrader is what the reconciler needs from Talos to roll a cluster to a
 // new Talos version. Credentials and node IPs are passed per call so one
@@ -167,6 +194,8 @@ type KubernetesClusterReconciler struct {
 
 	Talos    TalosUpgrader
 	Workload WorkloadClient
+	// Rand supplies the random suffix of surge Machine names.
+	Rand io.Reader
 
 	// Config for poll interval
 	Config ControllerConfig
@@ -186,7 +215,7 @@ func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/finalizers,verbs=update
-// +kubebuilder:rbac:groups=vitistack.io,resources=machines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=vitistack.io,resources=machines,verbs=get;list;watch;create
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -286,15 +315,226 @@ func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernet
 		return res, nil
 	}
 
-	// TODO: upgrade workers by surge-and-replace before reporting the upgrade as completed.
+	// v1 still owns the worker Machines of clusters not handed to v2.
+	if kubernetesCluster.Annotations[vitistackv1alpha1.ManagedByAnnotation] != managedByV2 {
+		statusPatch.SetCondition(&metav1.Condition{
+			Type:    conditionTalosUpgrading,
+			Status:  metav1.ConditionFalse,
+			Reason:  reasonWorkersNotManaged,
+			Message: "All control plane nodes run Talos " + talosVersion + "; workers are not managed by " + managedByV2,
+		})
+		return ctrl.Result{}, nil
+	}
+
+	done, res, err = r.upgradeWorkers(ctx, kubernetesCluster, statusPatch, talosconfig, talosVersion)
+	if err != nil {
+		return errorResult(statusPatch, err)
+	}
+	if !done {
+		return res, nil
+	}
 
 	statusPatch.SetCondition(&metav1.Condition{
 		Type:    conditionTalosUpgrading,
 		Status:  metav1.ConditionFalse,
 		Reason:  reasonUpgradeCompleted,
-		Message: "All control plane nodes run Talos " + talosVersion,
+		Message: "All nodes run Talos " + talosVersion,
 	})
 	return ctrl.Result{}, nil
+}
+
+// upgradeWorkers replaces the workers that do not run talosVersion, one at a
+// time: pools in spec order, oldest Machine first (ADR 0014). Every worker must
+// be running and ready before one is replaced; an unreachable worker blocks.
+// It reports done when every worker runs talosVersion.
+func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig []byte, talosVersion string) (bool, ctrl.Result, error) {
+	var machines vitistackv1alpha1.MachineList
+	if err := r.List(ctx, &machines, client.InNamespace(kubernetesCluster.Namespace), client.MatchingLabels{
+		vitistackv1alpha1.ClusterIdAnnotation: kubernetesCluster.Spec.Cluster.ClusterId,
+		vitistackv1alpha1.NodeRoleAnnotation:  workerRole,
+	}); err != nil {
+		return false, ctrl.Result{}, &stepError{
+			Message: "Could not list worker machines",
+			Err:     fmt.Errorf("listing worker machines: %w", err),
+		}
+	}
+	sortWorkers(machines.Items, kubernetesCluster.Spec.Topology.Workers.NodePools)
+
+	// Finish the replacement in flight before looking for the next one.
+	if surge, old := replacement(machines.Items); surge != nil {
+		switch {
+		case !old.DeletionTimestamp.IsZero():
+			statusPatch.SetCondition(upgradingCondition(reasonDeletingMachine, "Waiting for worker machine "+old.Name+" to be deleted"))
+		case !surge.DeletionTimestamp.IsZero():
+			statusPatch.SetCondition(upgradingCondition(reasonDeletingMachine, "Waiting for worker machine "+surge.Name+" to be deleted"))
+		case surge.Status.Phase == vitistackv1alpha1.MachinePhaseFailed:
+			msg := "Worker machine " + surge.Name + " that replaces " + old.Name + " failed"
+			if surge.Status.FailureReason != nil {
+				msg += " (" + *surge.Status.FailureReason + ")"
+			}
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForSurgeNode, msg+"; waiting for it to recover"))
+		default:
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForSurgeNode, "Waiting for worker machine "+surge.Name+" to replace "+old.Name))
+		}
+		return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+	}
+
+	// A worker on its way out is never replaced again.
+	workers := slices.DeleteFunc(machines.Items, func(m vitistackv1alpha1.Machine) bool {
+		return !m.DeletionTimestamp.IsZero()
+	})
+
+	var outdated *vitistackv1alpha1.Machine
+	for i := range workers {
+		m := &workers[i]
+		ip := machineIP(m)
+		if ip == "" {
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for worker machine "+m.Name+" to get an IP address"))
+			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+		}
+		info, err := r.Talos.Node(ctx, talosconfig, ip)
+		if err != nil {
+			return false, ctrl.Result{}, &stepError{
+				Reason:  reasonNodeUnreachable,
+				Message: "Could not read the state of worker node " + m.Name,
+				Err:     fmt.Errorf("reading talos node %s: %w", m.Name, err),
+			}
+		}
+		if info.State != NodeStateRunning || !info.Ready {
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for worker node "+m.Name+" to be running and ready"))
+			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+		}
+		if outdated == nil && info.TalosVersion != talosVersion {
+			outdated = m
+		}
+	}
+	if outdated == nil {
+		return true, ctrl.Result{}, nil
+	}
+
+	name, err := surgeName(kubernetesCluster.Spec.Cluster.ClusterId, outdated.Annotations[vitistackv1alpha1.NodePoolAnnotation], r.Rand)
+	if err != nil {
+		return false, ctrl.Result{}, &stepError{
+			Message: "Could not name the machine that replaces worker machine " + outdated.Name,
+			Err:     fmt.Errorf("naming surge machine for %s: %w", outdated.Name, err),
+		}
+	}
+	if err := r.Create(ctx, surgeMachine(kubernetesCluster, outdated, name)); err != nil {
+		return false, ctrl.Result{}, &stepError{
+			Message: "Could not create the machine that replaces worker machine " + outdated.Name,
+			Err:     fmt.Errorf("creating surge machine %s for %s: %w", name, outdated.Name, err),
+		}
+	}
+	logr.FromContextAsSlogLogger(ctx).Info("Created Machine", "machine", name, "replaces", outdated.Name)
+	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running Talos "+talosVersion))
+	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+}
+
+// replacement returns the first surge Machine whose replaced worker still
+// exists, and that worker (ADR 0013). It returns nils when no replacement is
+// in flight.
+func replacement(machines []vitistackv1alpha1.Machine) (surge, old *vitistackv1alpha1.Machine) {
+	for i := range machines {
+		name, ok := machines[i].Annotations[replacesAnnotation]
+		if !ok {
+			continue
+		}
+		j := slices.IndexFunc(machines, func(m vitistackv1alpha1.Machine) bool { return m.Name == name })
+		if j >= 0 {
+			return &machines[i], &machines[j]
+		}
+	}
+	return nil, nil
+}
+
+// surgeName names a surge Machine <clusterID>-<pool>-<4 hex>. It cuts the
+// front part, never the random suffix, so the name fits maxMachineName.
+func surgeName(clusterID, pool string, random io.Reader) (string, error) {
+	var b [2]byte
+	if _, err := io.ReadFull(random, b[:]); err != nil {
+		return "", fmt.Errorf("reading random name suffix: %w", err)
+	}
+	suffix := "-" + hex.EncodeToString(b[:])
+	prefix := clusterID
+	if pool != "" {
+		prefix += "-" + pool
+	}
+	prefix = prefix[:min(len(prefix), maxMachineName-len(suffix))]
+	return strings.TrimRight(prefix, "-") + suffix, nil
+}
+
+// surgeMachine returns a Machine named name that replaces the worker old,
+// owned by cluster. It copies only the allowlisted metadata and spec of old
+// (ADR 0013), so provider state such as network data and IPs is not shared.
+func surgeMachine(cluster *vitistackv1alpha1.KubernetesCluster, old *vitistackv1alpha1.Machine, name string) *vitistackv1alpha1.Machine {
+	m := &vitistackv1alpha1.Machine{
+		Name:      name,
+		Namespace: old.Namespace,
+		OwnerReferences: []metav1.OwnerReference{
+			*metav1.NewControllerRef(cluster, vitistackv1alpha1.GroupVersion.WithKind("KubernetesCluster")),
+		},
+		Labels: pick(old.Labels,
+			vitistackv1alpha1.ClusterIdAnnotation,
+			vitistackv1alpha1.NodeRoleAnnotation,
+		),
+		Annotations: pick(old.Annotations,
+			vitistackv1alpha1.NodePoolAnnotation,
+			bootSourceAnnotation,
+			bootSourceTypeAnnotation,
+			kubevirtConfigAnnotation,
+		),
+		Spec: vitistackv1alpha1.MachineSpec{
+			MachineClass: old.Spec.MachineClass,
+			Provider:     old.Spec.Provider,
+			Disks:        slices.Clone(old.Spec.Disks),
+			OS:           old.Spec.OS,
+			Network:      vitistackv1alpha1.MachineNetwork{NetworkNamespaceName: old.Spec.Network.NetworkNamespaceName},
+			Tags:         maps.Clone(old.Spec.Tags),
+		},
+	}
+	m.Annotations[replacesAnnotation] = old.Name
+	if old.Spec.CloudInit != nil {
+		// Network data would give the new machine the old one's static IP.
+		ci := *old.Spec.CloudInit
+		ci.NetworkData = ""
+		ci.NetworkDataBase64 = ""
+		ci.NetworkDataSecretRef = nil
+		ci.NetworkDataConfigMapRef = nil
+		m.Spec.CloudInit = &ci
+	}
+	return m
+}
+
+// pick returns the entries of src under keys. The result is never nil.
+func pick(src map[string]string, keys ...string) map[string]string {
+	dst := make(map[string]string, len(keys))
+	for _, k := range keys {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
+	return dst
+}
+
+// sortWorkers puts workers in replacement order: pools in spec order, then
+// pools the spec no longer lists, oldest Machine first within a pool.
+func sortWorkers(workers []vitistackv1alpha1.Machine, pools []vitistackv1alpha1.KubernetesClusterNodePool) {
+	rank := func(m *vitistackv1alpha1.Machine) int {
+		i := slices.IndexFunc(pools, func(p vitistackv1alpha1.KubernetesClusterNodePool) bool {
+			return p.Name == m.Annotations[vitistackv1alpha1.NodePoolAnnotation]
+		})
+		if i < 0 {
+			return len(pools)
+		}
+		return i
+	}
+	slices.SortFunc(workers, func(a, b vitistackv1alpha1.Machine) int {
+		return cmp.Or(
+			cmp.Compare(rank(&a), rank(&b)),
+			a.CreationTimestamp.Compare(b.CreationTimestamp.Time),
+			strings.Compare(a.Name, b.Name),
+		)
+	})
 }
 
 // controlPlaneNode is a control plane Machine, the IP its Talos API listens

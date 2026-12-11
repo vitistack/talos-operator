@@ -33,8 +33,11 @@ seeded by `hack/seed-talos-local.sh`; the Talos nodes are real.
   `make talos-local-up|status|down`). The README there has the manual upgrade
   procedure and experiments.
 - Management cluster: create a Kind cluster, run `make install-vitistack-crds`,
-  then `hack/seed-talos-local.sh apply` (namespace, `KubernetesCluster`, one
-  control plane `Machine` per node, credentials Secret). It ignores
+  then `hack/seed-talos-local.sh apply` (namespace, `KubernetesCluster`
+  annotated `vitistack.io/managed-by: talos-operator-v2`, one `Machine` per
+  node with the workers in pool `workers`, credentials Secret). No machine
+  provider runs, so a worker upgrade stops at `WaitingForSurgeNode` with the
+  surge `Machine` created. It ignores
   `$KUBECONFIG` (the rig's `env` points it at the Talos cluster) and uses
   `SEED_KUBECONFIG`/`SEED_CONTEXT`. `make run` (in a shell without the rig's
   `env`, or with `KUBECONFIG` set to the management cluster), then

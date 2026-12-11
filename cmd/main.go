@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"crypto/rand"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -219,6 +220,7 @@ func main() {
 			RetryAfter: 15 * time.Second,
 			CordonedBy: "talos-operator",
 		}),
+		Rand: rand.Reader,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "kubernetescluster")
 		os.Exit(1)
