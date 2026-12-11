@@ -75,10 +75,6 @@ func (f *fakeTalos) Node(_ context.Context, _ []byte, nodeIP string) (NodeInfo, 
 	return f.nodes[nodeIP], nil
 }
 
-func (f *fakeTalos) ApplyMaintenanceConfig(context.Context, string, []byte) error {
-	return nil
-}
-
 func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, nodeIP, _ string) error {
 	f.upgraded = append(f.upgraded, nodeIP)
 	return f.upgradeErr
@@ -1327,6 +1323,59 @@ func TestHandleUpdateRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 	}
 	if want := []string{cp0IP, cp0IP}; !slices.Equal(talos.rebooted, want) {
 		t.Errorf("rebooted = %v, want %v", talos.rebooted, want)
+	}
+}
+
+func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		osVersion    string
+		running      string
+		wantResult   ctrl.Result
+		wantUpgraded []string
+	}{
+		{name: "no OS version leaves the cluster alone", running: oldTalosVersion},
+		{
+			name:         "OS version upgrades the first control plane",
+			osVersion:    testTalosVersion,
+			running:      oldTalosVersion,
+			wantResult:   ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantUpgraded: []string{cp0IP},
+		},
+		{name: "control planes on the OS version are left alone", osVersion: testTalosVersion, running: testTalosVersion},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cluster := testCluster()
+			cluster.Finalizers = []string{finalizerName}
+			cluster.Spec.Cluster.OSVersion = tt.osVersion
+			c := fake.NewClientBuilder().
+				WithScheme(testScheme(t)).
+				WithObjects(append(controlPlanes(), cluster)...).
+				WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
+				Build()
+			talos := &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, tt.running),
+				cp1IP: running(cp1Node, tt.running),
+				cp2IP: running(cp2Node, tt.running),
+			}}
+			r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}}
+
+			res, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res != tt.wantResult {
+				t.Errorf("result = %+v, want %+v", res, tt.wantResult)
+			}
+			if !slices.Equal(talos.upgraded, tt.wantUpgraded) {
+				t.Errorf("upgraded = %v, want %v", talos.upgraded, tt.wantUpgraded)
+			}
+		})
 	}
 }
 

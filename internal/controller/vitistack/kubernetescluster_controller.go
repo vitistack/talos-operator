@@ -77,11 +77,6 @@ type TalosUpgrader interface {
 	// Node reports the node's lifecycle state, Talos version, and readiness.
 	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
 
-	// ApplyMaintenanceConfig applies a machine config to a node in maintenance
-	// mode. The node then installs Talos from the config's install image and
-	// reboots.
-	ApplyMaintenanceConfig(ctx context.Context, nodeIP string, machineConfig []byte) error
-
 	// Upgrade installs talosVersion into the node's inactive boot slot and
 	// returns when the installer has finished. The node keeps running the old
 	// version until Reboot. Talos neither checks etcd health nor drains the
@@ -241,8 +236,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	// TODO: read the desired version from spec.cluster.talosVersion once vitistack/common has the field.
-	var talosVersion string
+	talosVersion := kubernetesCluster.Spec.Cluster.OSVersion
 	if talosVersion == "" {
 		return ctrl.Result{}, nil
 	}
