@@ -78,8 +78,9 @@ other, and kubelets are never newer than the API servers
 1. Forfeit etcd leadership on the target instead of ordering the leader last.
    Adopted ([ADR 0008](adrs/0008-forfeit-etcd-leadership.md)).
 2. Gate the next node on etcd member health and control plane components, not
-   only Node Ready.
+   only Node Ready. Adopted ([ADR 0010](adrs/0010-etcd-health-gate.md)).
 3. Decide single control plane behaviour explicitly (accept downtime or block).
+   Accept downtime ([ADR 0010](adrs/0010-etcd-health-gate.md)).
 ~~4. Pin the target across passes (`status.upgrade`, see
    [crd-changes.md](crd-changes.md)). Not needed with name order and forfeit.~~
 4. Pre-drain hooks: not needed yet.

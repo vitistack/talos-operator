@@ -12,10 +12,11 @@ returns Ready on the old version, which would loop forever.
 boot ID, and the installed version in `status.upgrade`; it does not reboot.
 Later passes on the same boot ID forfeit etcd leadership and call `Reboot`
 while the node is running (Talos ignores a second reboot), otherwise wait. New
-boot on the installed version: clear the record once ready,
-as Talos drops its fallback then. New boot on another version
+boot: once ready (Talos drops its fallback then), uncordon the node and clear
+the record in the same pass, so the next node is drained only after it. New boot on another version
 while the spec still asks for the installed one: `FatalError`, node stays
-cordoned.
+cordoned. Changing the spec is the way out: a rollback of an earlier target
+is logged as a warning, then the node is finished and upgraded to the new one.
 
 **Consequences:** Needs `status.upgrade` in `vitistack/common`. The adapter
 reads the boot ID as talosctl does. Rebooting takes one extra pass. A failed

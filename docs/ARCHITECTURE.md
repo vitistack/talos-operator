@@ -123,8 +123,8 @@ needs to wait or has performed a state-mutating external action:
 6. **Workload sync** — sync K8s Node labels, taints, and annotations; clean up
    orphaned nodes.
 7. **Rolling upgrades** — if the desired Talos version differs from observed
-   nodes: control planes first, in place (all CPs Running and Ready, then
-   `Upgrade` the next one); then workers, surge-and-replace (new `Machine` ->
+   nodes: control planes first, in place (all CPs Running and Ready and etcd
+   healthy as every CP sees it, then `Upgrade` the next one); then workers, surge-and-replace (new `Machine` ->
    apply config in maintenance mode -> new node Ready -> drain old node ->
    delete old K8s Node and `Machine`).
 8. **Steady state** — all phases converged: mark `Ready`, apply deterministic

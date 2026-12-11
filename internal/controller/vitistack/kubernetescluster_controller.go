@@ -61,6 +61,7 @@ const (
 	reasonNodeUnreachable       = "NodeUnreachable"
 	reasonDrainingNode          = "DrainingNode"
 	reasonRebootingNode         = "RebootingNode"
+	reasonWaitingForEtcd        = "WaitingForEtcd"
 	reasonWorkloadUnreachable   = "WorkloadUnreachable"
 	reasonTransientError        = "TransientError"
 	reasonUpgradeCompleted      = "Completed"
@@ -95,6 +96,10 @@ type TalosUpgrader interface {
 	// leads, so its reboot does not force an election. It returns nil when the
 	// node is not the leader or is the only member.
 	ForfeitEtcdLeadership(ctx context.Context, talosconfig []byte, nodeIP string) error
+
+	// EtcdHealth reports the etcd cluster's members and alarms as the node
+	// sees them.
+	EtcdHealth(ctx context.Context, talosconfig []byte, nodeIP string) (EtcdHealth, error)
 }
 
 // WorkloadClient is what the reconciler needs from the workload cluster's
@@ -130,6 +135,21 @@ type NodeInfo struct {
 	// Ready is true when all Talos services are healthy, etcd included on
 	// control planes.
 	Ready bool
+}
+
+// EtcdHealth is the etcd cluster as one control plane node sees it.
+type EtcdHealth struct {
+	Members []EtcdMember
+	// Alarms are active etcd alarms, e.g. "NOSPACE"; empty when there are none.
+	Alarms []string
+}
+
+// EtcdMember is one member of the etcd cluster.
+type EtcdMember struct {
+	// Hostname is the member's name, which Talos sets to the node's hostname.
+	Hostname string
+	// Learner is true until the member is promoted to a voting member.
+	Learner bool
 }
 
 // NodeState is the lifecycle stage of a Talos node.
@@ -324,7 +344,7 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	// ensure every machine has IP addresses and is ready
 	// then take tally of what machines are done
 	var pending, upgraded []controlPlaneNode
-	var installed *controlPlaneNode
+	var installed, rebooted *controlPlaneNode
 	for i := range machines.Items {
 		m := &machines.Items[i]
 		ip := machineIP(m)
@@ -344,7 +364,7 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		// status.upgrade records an install that has not booted yet. A node
 		// keeps reporting the old version as running and ready for a few
 		// seconds after Reboot returns; only its boot ID tells.
-		recorded := false
+		recorded, booted := false, false
 		if u := kubernetesCluster.Status.Upgrade; u != nil && u.Machine == m.Name {
 			switch {
 			case info.BootID == u.BootID && info.State != NodeStateRunning:
@@ -362,8 +382,9 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 				}
 				// Talos drops its fallback boot entry only once the node is
 				// running and ready; until then it may still roll back.
-				if info.Ready {
-					statusPatch.Status().Upgrade = nil
+				booted = info.Ready
+				if booted && info.TalosVersion != u.TalosVersion {
+					log.Warn("Talos rolled back the upgrade of control plane node", "machine", m.Name, "installed", u.TalosVersion, "running", info.TalosVersion, "target", talosVersion)
 				}
 			}
 		}
@@ -376,10 +397,46 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		switch {
 		case recorded:
 			installed = &n
+		case booted:
+			rebooted = &n
 		case info.TalosVersion == talosVersion:
 			upgraded = append(upgraded, n)
 		default:
 			pending = append(pending, n)
+		}
+	}
+
+	// The record stays until the rebooted node has its workloads back, so the
+	// next node is drained only after the previous one is schedulable again.
+	if rebooted != nil {
+		res, err := r.finishControlPlane(ctx, statusPatch, kubeconfig, *rebooted)
+		return false, res, err
+	}
+
+	// no more machines to upgrade; done
+	if installed == nil && len(pending) == 0 {
+		return true, ctrl.Result{}, nil
+	}
+
+	// Talos Ready already covers each node's etcd quorum. Stale members,
+	// learners, and alarms only show in the cluster's view, which every node
+	// must agree on.
+	nodes := slices.Concat(upgraded, pending)
+	if installed != nil {
+		nodes = append(nodes, *installed)
+	}
+	for _, n := range nodes {
+		health, err := r.Talos.EtcdHealth(ctx, talosconfig, n.ip)
+		if err != nil {
+			return false, ctrl.Result{}, &stepError{
+				Reason:  reasonNodeUnreachable,
+				Message: "Could not read etcd health from control plane node " + n.name,
+				Err:     fmt.Errorf("reading etcd health from %s: %w", n.name, err),
+			}
+		}
+		if problem := etcdProblem(health, nodes); problem != "" {
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForEtcd, "Waiting for etcd as control plane node "+n.name+" sees it: "+problem))
+			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 	}
 
@@ -389,30 +446,6 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		return false, res, err
 	}
 
-	// Upgraded nodes are back and ready; give them their workloads back before
-	// draining the next one.
-	// TODO: will the "upgraded" list ever have more than 1 machine?
-	for _, n := range upgraded {
-		uncordoned, err := r.Workload.Uncordon(ctx, kubeconfig, n.nodeName)
-		if err != nil {
-			return false, ctrl.Result{}, &stepError{
-				Reason:  reasonWorkloadUnreachable,
-				Message: "Could not uncordon control plane node " + n.name,
-				Err:     fmt.Errorf("uncordoning node %s: %w", n.nodeName, err),
-			}
-		}
-		if uncordoned {
-			log.Info("Uncordoned upgraded control plane node", "machine", n.name, "node", n.nodeName)
-			statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Uncordoned control plane node "+n.name+" after upgrading it"))
-			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
-		}
-	}
-
-	// no more machines to upgrade; done
-	if len(pending) == 0 {
-		return true, ctrl.Result{}, nil
-	}
-
 	// TODO: require a recent completed EtcdBackup of the cluster before
 	// upgrading control planes, once a controller takes etcd backups.
 
@@ -420,6 +453,52 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	// it on the old version after an install picks the same node again.
 	res, err := r.upgradeControlPlane(ctx, statusPatch, talosconfig, kubeconfig, pending[0], talosVersion)
 	return false, res, err
+}
+
+// etcdProblem describes why etcd as health reports it is not safe to take a
+// control plane node down, or returns "" when it is: every member must be a
+// voting member on one of nodes, every node a member, and no alarm raised.
+func etcdProblem(health EtcdHealth, nodes []controlPlaneNode) string {
+	if len(health.Alarms) > 0 {
+		return "alarm " + strings.Join(health.Alarms, ", ")
+	}
+	names := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		names[n.nodeName] = true
+	}
+	for _, m := range health.Members {
+		if !names[m.Hostname] {
+			return "member " + m.Hostname + " is not a control plane node"
+		}
+		if m.Learner {
+			return "member " + m.Hostname + " is a learner"
+		}
+	}
+	if len(health.Members) != len(nodes) {
+		return fmt.Sprintf("%d members for %d control plane nodes", len(health.Members), len(nodes))
+	}
+	return ""
+}
+
+// finishControlPlane gives a control plane node that is ready on its new boot
+// its workloads back and drops the install record.
+func (r *KubernetesClusterReconciler) finishControlPlane(ctx context.Context, statusPatch *kcStatusPatch, kubeconfig []byte, target controlPlaneNode) (ctrl.Result, error) {
+	log := logr.FromContextAsSlogLogger(ctx)
+
+	uncordoned, err := r.Workload.Uncordon(ctx, kubeconfig, target.nodeName)
+	if err != nil {
+		return ctrl.Result{}, &stepError{
+			Reason:  reasonWorkloadUnreachable,
+			Message: "Could not uncordon control plane node " + target.name,
+			Err:     fmt.Errorf("uncordoning node %s: %w", target.nodeName, err),
+		}
+	}
+	if uncordoned {
+		log.Info("Uncordoned upgraded control plane node", "machine", target.name, "node", target.nodeName)
+	}
+	statusPatch.Status().Upgrade = nil
+	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Upgraded control plane node "+target.name))
+	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }
 
 // upgradeControlPlane drains one control plane node and installs talosVersion

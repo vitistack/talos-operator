@@ -30,7 +30,7 @@ status:
 ```
 
 Set after a successful install and before the reboot, cleared once the node
-runs on a new boot.
+is ready on a new boot and uncordoned.
 Only v2 writes it, via server-side apply. Drafted in a local `../common`
 checkout ([ADR 0009](adrs/0009-boot-id-after-reboot.md)).
 

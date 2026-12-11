@@ -53,9 +53,9 @@ Talos v1.14.7 source shows two upgrade APIs:
 
 Decided: build on the new API. The operator owns the etcd gate, drain, reboot,
 and uncordon, as `talosctl` does with `nodedrain`. `upgradeControlPlane` drains
-(`WorkloadClient.Drain`), installs (`TalosUpgrader.Upgrade`), and reboots in one
-pass; a later pass uncordons the node (`WorkloadClient.Uncordon`) once it is
-ready. The experiments should still measure the window after `Reboot` in which
+(`WorkloadClient.Drain`), installs (`TalosUpgrader.Upgrade`), and records the
+install; a later pass reboots; once the node is ready on a new boot a pass
+uncordons it (`WorkloadClient.Uncordon`) and clears the record. The experiments should still measure the window after `Reboot` in which
 the node reports `running` on the old version.
 
 Why the check went: no upstream issue or PR discusses dropping it. It followed from
@@ -124,6 +124,7 @@ and node IP per call, a per-call timeout, and the client closed every call.
   (`Read` of `/proc/sys/kernel/random/boot_id`, as talosctl does) → `NodeInfo`.
 - `ForfeitEtcdLeadership`: `EtcdForfeitLeadership` on the node; "only one
   member" → nil.
+- `EtcdHealth`: `EtcdMemberList` + `EtcdAlarmList` on the node → `EtcdHealth`.
 - `Upgrade`: installer image from config + version; map errors
   (Unavailable/DeadlineExceeded → `RetryError`; FailedPrecondition and
   InvalidArgument → `RejectedError`; etcd pre-check failure → wrapped error).

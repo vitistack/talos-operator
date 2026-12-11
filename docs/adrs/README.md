@@ -14,3 +14,4 @@ with a new ADR; don't rewrite an accepted one.
 | [0007](0007-state-in-status-not-secrets.md) | Secrets hold credentials only |
 | [0008](0008-forfeit-etcd-leadership.md) | Forfeit etcd leadership; name-order targets |
 | [0009](0009-boot-id-after-reboot.md) | Boot ID in status tells a rebooted node from one going down |
+| [0010](0010-etcd-health-gate.md) | Gate control plane steps on etcd as every node sees it |
