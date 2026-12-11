@@ -15,11 +15,23 @@ uses unstructured Get+Update, so it preserves unknown fields.)
 - Replaces v1's `upgrade.vitistack.io/talos-target` annotation.
 - Open: observed version in status, or a condition only?
 
-## 2. `status.upgrade`: dropped
+## 2. `status.upgrade`: the node an upgrade rebooted
 
-Proposed to pin the upgrade target. Not needed: targets are picked in name
-order and etcd leadership is forfeited before reboot
-([ADR 0008](adrs/0008-forfeit-etcd-leadership.md)).
+After `Reboot` returns, the node reports the old version as running and ready
+for ~4 s (measured, [talos-local.md](talos-local.md)). Only the boot ID shows
+it has not rebooted yet. A new boot on the old version means Talos rolled back.
+
+```yaml
+status:
+  upgrade:
+    machine: cp-0
+    bootID: 0413110e-c40a-41b5-b147-ca0d8e305fa6
+    talosVersion: v1.14.7
+```
+
+Set after a successful `Reboot`, cleared once the node runs on a new boot.
+Only v2 writes it, via server-side apply. Drafted in a local `../common`
+checkout ([ADR 0009](adrs/0009-boot-id-after-reboot.md)).
 
 ## 3. Talos API address on `Machine`
 

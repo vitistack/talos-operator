@@ -87,12 +87,33 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
 - Etcd leader before and after `EtcdForfeitLeadership` on a follower and the leader.
 - Error/code when the node is unreachable (powered off) and during reboot.
 
+#### Finding: reboot window (2026-12-11, Talos 1.13.13 control plane follower)
+
+`talosctl reboot --wait=false`, then `MachineStatus` and
+`/proc/sys/kernel/random/boot_id` polled every ~200 ms. Times are from the
+`Reboot` RPC, which returned in 47 ms (±0.5 s):
+
+| From | Stage | Ready | Boot ID |
+|---|---|---|---|
+| 0 s | `running` | true | old |
+| ~4 s | `rebooting` | **true** | old |
+| ~45 s | API `Unavailable` | | |
+| ~50 s | `booting` | false | new |
+| ~54 s | `running` | false | new |
+| ~90 s | `running` | true | new |
+
+- For ~4 s the node looks exactly as before the reboot. A pass in that window
+  (e.g. triggered by our own status write) would drain, install, and reboot
+  again. The boot ID is the only signal that tells the two apart.
+- `ready` stays true while `rebooting`: never gate on Ready without the stage.
+
 ### 3. Talos adapter (`internal/talos`), test-first
 
 Per the `talos-adapters` skill: a stateless `*talos.Client`, with talosconfig
 and node IP per call, a per-call timeout, and the client closed every call.
 
-- `Node`: MachineStatus (COSI `runtime.MachineStatus`) + Version → `NodeInfo`.
+- `Node`: MachineStatus (COSI `runtime.MachineStatus`) + Version + boot ID
+  (`Read` of `/proc/sys/kernel/random/boot_id`, as talosctl does) → `NodeInfo`.
 - `ForfeitEtcdLeadership`: `EtcdForfeitLeadership` on the node; "only one
   member" → nil.
 - `Upgrade`: installer image from config + version; map errors
