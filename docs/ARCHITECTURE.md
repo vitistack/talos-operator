@@ -79,10 +79,11 @@ coupling.
    schematics. Changing a schematic is a separate, later input from the spec
    (cluster default with a node pool override) that the controller passes
    through without interpreting.
-   Before rebooting, the reconciler records the node's boot ID in
-   `status.upgrade`; until the boot ID changes the node is still going down,
-   even if it reports running and ready. A new boot on any other version than
-   the one installed means Talos rolled back: `FatalError`.
+   The install pass records the node's boot ID in `status.upgrade` and a later
+   pass reboots, so the record is stored before the node goes down. Until the
+   boot ID changes the node is still going down, even if it reports running
+   and ready. A new boot on any other version than the one installed means
+   Talos rolled back: `FatalError`, and the node stays cordoned.
    The reconciler drains and uncordons by `NodeInfo.NodeName`, the hostname
    Talos registers as the Kubernetes Node name, never by the `Machine` name.
    Workers are surged and replaced: the new node installs the desired version

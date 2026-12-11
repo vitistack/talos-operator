@@ -15,7 +15,7 @@ uses unstructured Get+Update, so it preserves unknown fields.)
 - Replaces v1's `upgrade.vitistack.io/talos-target` annotation.
 - Open: observed version in status, or a condition only?
 
-## 2. `status.upgrade`: the node an upgrade rebooted
+## 2. `status.upgrade`: the node an upgrade installed
 
 After `Reboot` returns, the node reports the old version as running and ready
 for ~4 s (measured, [talos-local.md](talos-local.md)). Only the boot ID shows
@@ -29,7 +29,8 @@ status:
     talosVersion: v1.14.7
 ```
 
-Set after a successful `Reboot`, cleared once the node runs on a new boot.
+Set after a successful install and before the reboot, cleared once the node
+runs on a new boot.
 Only v2 writes it, via server-side apply. Drafted in a local `../common`
 checkout ([ADR 0009](adrs/0009-boot-id-after-reboot.md)).
 

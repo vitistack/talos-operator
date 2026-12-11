@@ -106,6 +106,8 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
   (e.g. triggered by our own status write) would drain, install, and reboot
   again. The boot ID is the only signal that tells the two apart.
 - `ready` stays true while `rebooting`: never gate on Ready without the stage.
+- A second `Reboot` while one runs is a no-op: the RPC returns success and the
+  sequence fails with `ErrLocked`, only logged (Talos v1.14.7 source).
 
 ### 3. Talos adapter (`internal/talos`), test-first
 
@@ -141,5 +143,4 @@ colleagues is in `docs/crd-changes.md`.
 - Installer image for `Upgrade`: Image Factory URL + schematic from operator
   config, per cluster, or from v1's `vmInstallImage.<provider>` / pinned
   schematic? Affects the adapter config and v1 compatibility.
-- `status.upgrade` (`docs/crd-changes.md` item 2) is needed to fix the red test.
 - Interface method `ApplyMaintenanceConfig` has no caller yet (worker phase).
