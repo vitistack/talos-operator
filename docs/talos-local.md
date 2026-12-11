@@ -60,19 +60,21 @@ the node reports `running` on the old version.
 
 Why the check went: no upstream issue or PR discusses dropping it. It followed from
 the redesign ([siderolabs/talos#10950](https://github.com/siderolabs/talos/issues/10950),
-[siderolabs/talos#12842](https://github.com/siderolabs/talos/pull/12842)): the upgrade now
-installs while the node keeps running. The disruptive step is the reboot, and `Reboot` has
-never checked etcd. Sidero wants callers to compose cordon, drain, and reboot themselves
+[siderolabs/talos#12842](https://github.com/siderolabs/talos/pull/12842)): the
+upgrade now installs while the node keeps running. The disruptive step is the
+reboot, and `Reboot` has never checked etcd. Sidero wants callers to compose
+cordon, drain, and reboot themselves
 ([siderolabs/talos#13696](https://github.com/siderolabs/talos/issues/13696),
-[siderolabs/talos#13721](https://github.com/siderolabs/talos/issues/13721)). The quorum check
-(`etcd.ValidateForUpgrade`: refuse with 2 members, any member not started or without
+[siderolabs/talos#13721](https://github.com/siderolabs/talos/issues/13721)).
+The quorum check (`etcd.ValidateForUpgrade`: refuse with 2 members, any member
+not started or without
 quorum; workers skip it) can serve as a template for our gate.
 
 The v1.14 docs FAQ still says Talos refuses control-plane upgrades that would lose
 quorum and serialises them via etcd. That is true only of the legacy API, and only
 partly: its etcd mutex is released when the RPC returns ("protects only pre-upgrade
-checks"), while the teardown runs in the background. A second call is refused only if
-the first node's etcd member already looks unhealthy. Experiment 4 in
+checks"), while the teardown runs in the background. A second call is refused
+only if the first node's etcd member already looks unhealthy. Experiment 4 in
 `test/local/README.md` checks both claims.
 
 - Time from `Upgrade` RPC return until `MachineStatus` stage leaves `running`
