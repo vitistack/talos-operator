@@ -90,8 +90,10 @@ type TalosUpgrader interface {
 	// progress is observed through Node.
 	Reboot(ctx context.Context, talosconfig []byte, nodeIP string) error
 
-	// EtcdLeader returns the IP of the control plane node that leads etcd.
-	EtcdLeader(ctx context.Context, talosconfig []byte, controlPlaneIPs []string) (string, error)
+	// ForfeitEtcdLeadership moves etcd leadership away from the node if it
+	// leads, so its reboot does not force an election. It returns nil when the
+	// node is not the leader or is the only member.
+	ForfeitEtcdLeadership(ctx context.Context, talosconfig []byte, nodeIP string) error
 }
 
 // WorkloadClient is what the reconciler needs from the workload cluster's
@@ -288,7 +290,7 @@ type controlPlaneNode struct {
 }
 
 // upgradeControlPlanes upgrades one control plane node at a time, in place and
-// in name order, with the etcd leader last. It waits until every control plane
+// in name order. It waits until every control plane
 // is running and ready, uncordons the nodes it upgraded, then drains, installs,
 // and reboots the next one: since Talos 1.13 the upgrade API neither checks
 // etcd nor drains or reboots. It reports done when every control plane runs
@@ -317,7 +319,6 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 
 	// ensure every machine has IP addresses and is ready
 	// then take tally of what machines are done
-	ips := make([]string, 0, len(machines.Items))
 	var pending, upgraded []controlPlaneNode
 	for i := range machines.Items {
 		m := &machines.Items[i]
@@ -340,7 +341,6 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 
-		ips = append(ips, ip)
 		n := controlPlaneNode{name: m.Name, ip: ip, nodeName: info.NodeName}
 		if info.TalosVersion == talosVersion {
 			upgraded = append(upgraded, n)
@@ -376,28 +376,14 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	// TODO: require a recent completed EtcdBackup of the cluster before
 	// upgrading control planes, once a controller takes etcd backups.
 
-	// if we have more than one machine left to upgrade, ensure we do the leader last
-	target := pending[0]
-	if len(pending) > 1 {
-		leader, err := r.Talos.EtcdLeader(ctx, talosconfig, ips)
-		if err != nil {
-			return false, ctrl.Result{}, &stepError{
-				Reason:  reasonNodeUnreachable,
-				Message: "Could not find the etcd leader",
-				Err:     fmt.Errorf("finding etcd leader: %w", err),
-			}
-		}
-		if target.ip == leader {
-			target = pending[1]
-		}
-	}
-
-	res, err := r.upgradeControlPlane(ctx, statusPatch, talosconfig, kubeconfig, target, talosVersion)
+	// The target never depends on etcd leadership, so a pass that still sees
+	// it on the old version after an install picks the same node again.
+	res, err := r.upgradeControlPlane(ctx, statusPatch, talosconfig, kubeconfig, pending[0], talosVersion)
 	return false, res, err
 }
 
-// upgradeControlPlane takes one control plane node through drain, install, and
-// reboot. A pass that drains with pods left stops there and checks again later.
+// upgradeControlPlane takes one control plane node through drain, install,
+// etcd leadership handover, and reboot. A pass that drains with pods left stops there and checks again later.
 func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, statusPatch *kcStatusPatch, talosconfig, kubeconfig []byte, target controlPlaneNode, talosVersion string) (ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 
@@ -428,6 +414,15 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 	// installed, so a later pass could not tell. If the reboot fails, the next
 	// pass installs again and retries it.
 	// TODO: check
+	// Hand over etcd leadership right before the reboot so it does not return
+	// to this node during the install.
+	if err := r.Talos.ForfeitEtcdLeadership(ctx, talosconfig, target.ip); err != nil {
+		return ctrl.Result{}, &stepError{
+			Reason:  reasonNodeUnreachable,
+			Message: "Could not move etcd leadership away from control plane node " + target.name,
+			Err:     fmt.Errorf("forfeiting etcd leadership on %s: %w", target.name, err),
+		}
+	}
 	if err := r.Talos.Reboot(ctx, talosconfig, target.ip); err != nil {
 		return ctrl.Result{}, &stepError{
 			Reason:  reasonNodeUnreachable,

@@ -51,14 +51,13 @@ var errAny = errors.New("any error")
 type fakeTalos struct {
 	nodes      map[string]NodeInfo
 	nodeErr    error
-	leader     string
-	leaderErr  error
 	upgradeErr error
+	forfeitErr error
 	rebootErr  error
 
-	leaderCalls int
-	upgraded    []string
-	rebooted    []string
+	upgraded  []string
+	forfeited []string
+	rebooted  []string
 }
 
 func (f *fakeTalos) Node(_ context.Context, _ []byte, nodeIP string) (NodeInfo, error) {
@@ -82,9 +81,9 @@ func (f *fakeTalos) Reboot(_ context.Context, _ []byte, nodeIP string) error {
 	return f.rebootErr
 }
 
-func (f *fakeTalos) EtcdLeader(context.Context, []byte, []string) (string, error) {
-	f.leaderCalls++
-	return f.leader, f.leaderErr
+func (f *fakeTalos) ForfeitEtcdLeadership(_ context.Context, _ []byte, nodeIP string) error {
+	f.forfeited = append(f.forfeited, nodeIP)
+	return f.forfeitErr
 }
 
 type fakeWorkload struct {
@@ -192,15 +191,15 @@ func TestHandleUpdate(t *testing.T) {
 		objs     []client.Object
 		funcs    interceptor.Funcs
 
-		wantResult      ctrl.Result
-		wantErr         error
-		wantCondition   string
-		wantReason      string
-		wantDrained     []string
-		wantUpgraded    []string
-		wantRebooted    []string
-		wantUncordoned  []string
-		wantLeaderCalls int
+		wantResult     ctrl.Result
+		wantErr        error
+		wantCondition  string
+		wantReason     string
+		wantDrained    []string
+		wantUpgraded   []string
+		wantRebooted   []string
+		wantUncordoned []string
+		wantForfeited  []string
 	}{
 		{
 			name:          "talosconfig secret missing waits",
@@ -298,7 +297,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:    reasonUpgradeCompleted,
 		},
 		{
-			name: "single pending control plane is upgraded without asking for the leader",
+			name: "single pending control plane is upgraded",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, testTalosVersion),
 				cp1IP: running(cp1Node, testTalosVersion),
@@ -310,6 +309,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp2Node},
 			wantUpgraded:  []string{cp2IP},
+			wantForfeited: []string{cp2IP},
 			wantRebooted:  []string{cp2IP},
 		},
 		{
@@ -320,35 +320,15 @@ func TestHandleUpdate(t *testing.T) {
 					cp1IP: running(cp1Node, oldTalosVersion),
 					cp2IP: running(cp2Node, oldTalosVersion),
 				},
-				leader: cp2IP,
 			},
-			objs:            controlPlanes(),
-			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
-			wantCondition:   conditionTalosUpgrading,
-			wantReason:      reasonUpgradingControlPlane,
-			wantDrained:     []string{cp0Node},
-			wantUpgraded:    []string{cp0IP},
-			wantRebooted:    []string{cp0IP},
-			wantLeaderCalls: 1,
-		},
-		{
-			name: "etcd leader is upgraded last",
-			talos: &fakeTalos{
-				nodes: map[string]NodeInfo{
-					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, oldTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
-				},
-				leader: cp0IP,
-			},
-			objs:            controlPlanes(),
-			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
-			wantCondition:   conditionTalosUpgrading,
-			wantReason:      reasonUpgradingControlPlane,
-			wantDrained:     []string{cp1Node},
-			wantUpgraded:    []string{cp1IP},
-			wantRebooted:    []string{cp1IP},
-			wantLeaderCalls: 1,
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonUpgradingControlPlane,
+			wantDrained:   []string{cp0Node},
+			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
+			wantRebooted:  []string{cp0IP},
 		},
 		{
 			name:          "node unreachable requeues after its delay",
@@ -373,54 +353,6 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
-		},
-		{
-			name: "etcd leader unreachable requeues after its delay",
-			talos: &fakeTalos{
-				nodes: map[string]NodeInfo{
-					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, oldTalosVersion),
-					cp2IP: running(cp2Node, oldTalosVersion),
-				},
-				leaderErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
-			},
-			objs:            controlPlanes(),
-			wantResult:      ctrl.Result{RequeueAfter: 7 * time.Second},
-			wantCondition:   conditionTalosUpgrading,
-			wantReason:      reasonNodeUnreachable,
-			wantLeaderCalls: 1,
-		},
-		{
-			name: "etcd leader rejected is fatal",
-			talos: &fakeTalos{
-				nodes: map[string]NodeInfo{
-					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, oldTalosVersion),
-					cp2IP: running(cp2Node, oldTalosVersion),
-				},
-				leaderErr: &RejectedError{Message: "etcd is not configured"},
-			},
-			objs:            controlPlanes(),
-			wantErr:         reconcile.TerminalError(nil),
-			wantCondition:   conditionReady,
-			wantReason:      conditionReadyReasonError,
-			wantLeaderCalls: 1,
-		},
-		{
-			name: "etcd leader error is returned",
-			talos: &fakeTalos{
-				nodes: map[string]NodeInfo{
-					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, oldTalosVersion),
-					cp2IP: running(cp2Node, oldTalosVersion),
-				},
-				leaderErr: errBoom,
-			},
-			objs:            controlPlanes(),
-			wantErr:         errBoom,
-			wantCondition:   conditionTalosUpgrading,
-			wantReason:      reasonTransientError,
-			wantLeaderCalls: 1,
 		},
 		{
 			name: "kubeconfig missing from secret is an error",
@@ -494,6 +426,60 @@ func TestHandleUpdate(t *testing.T) {
 			wantDrained:   []string{cp0Node},
 		},
 		{
+			name: "forfeit unreachable requeues after its delay before rebooting",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
+				},
+				forfeitErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
+			},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonNodeUnreachable,
+			wantDrained:   []string{cp0Node},
+			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
+		},
+		{
+			name: "forfeit rejected is fatal",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
+				},
+				forfeitErr: &RejectedError{Message: "etcd is not configured"},
+			},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+			wantDrained:   []string{cp0Node},
+			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
+		},
+		{
+			name: "forfeit error is returned",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
+				},
+				forfeitErr: errBoom,
+			},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonTransientError,
+			wantDrained:   []string{cp0Node},
+			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
+		},
+		{
 			name: "reboot unreachable requeues after its delay",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
@@ -509,6 +495,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:    reasonNodeUnreachable,
 			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
 		},
 		{
@@ -527,6 +514,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:    conditionReadyReasonError,
 			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
 		},
 		{
@@ -545,6 +533,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantReason:    reasonTransientError,
 			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
+			wantForfeited: []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
 		},
 		{
@@ -555,7 +544,6 @@ func TestHandleUpdate(t *testing.T) {
 					cp1IP: running(cp1Node, oldTalosVersion),
 					cp2IP: running(cp2Node, oldTalosVersion),
 				},
-				leader: cp2IP,
 			},
 			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
 			objs:           controlPlanes(),
@@ -723,8 +711,8 @@ func TestHandleUpdate(t *testing.T) {
 			if !slices.Equal(workload.uncordoned, tt.wantUncordoned) {
 				t.Errorf("uncordoned = %v, want %v", workload.uncordoned, tt.wantUncordoned)
 			}
-			if tt.talos.leaderCalls != tt.wantLeaderCalls {
-				t.Errorf("leader calls = %d, want %d", tt.talos.leaderCalls, tt.wantLeaderCalls)
+			if !slices.Equal(tt.talos.forfeited, tt.wantForfeited) {
+				t.Errorf("forfeited = %v, want %v", tt.talos.forfeited, tt.wantForfeited)
 			}
 		})
 	}
@@ -814,8 +802,8 @@ func TestErrorResult(t *testing.T) {
 
 // The node keeps running the old version while it drains and while Talos
 // installs the new one, so the next pass can still see it Running, Ready, and
-// on the old version. A change of etcd leader in that window must not drain or
-// upgrade a second node.
+// on the old version. The next pass must pick the same node: the target may not
+// depend on which node leads etcd.
 func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 	t.Parallel()
 
@@ -825,7 +813,6 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 			cp1IP: running(cp1Node, oldTalosVersion),
 			cp2IP: running(cp2Node, oldTalosVersion),
 		},
-		leader: cp2IP,
 	}
 	workload := &fakeWorkload{}
 	r := &KubernetesClusterReconciler{
@@ -834,8 +821,7 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 		Workload: workload,
 	}
 
-	for _, leader := range []string{cp2IP, cp0IP} {
-		talos.leader = leader
+	for range 2 {
 		cluster := testCluster()
 		statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
 		if err != nil {
