@@ -16,3 +16,7 @@ with a new ADR; don't rewrite an accepted one.
 | [0009](0009-boot-id-after-reboot.md) | Boot ID in status tells a rebooted node from one going down |
 | [0010](0010-etcd-health-gate.md) | Gate control plane steps on etcd as every node sees it |
 | [0011](0011-non-blocking-drain.md) | Drain control planes too, one eviction request per pod per pass |
+| [0012](0012-v2-owns-worker-machines.md) | v2 owns worker Machines on annotated clusters |
+| [0013](0013-worker-surge-machine.md) | Surge Machine is a sanitized clone, paired by annotation |
+| [0014](0014-worker-replace-flow.md) | Replace one worker at a time, after the control planes |
+| [0015](0015-worker-node-config.md) | New workers get v1's per-node config, endpoint from worker.yaml |

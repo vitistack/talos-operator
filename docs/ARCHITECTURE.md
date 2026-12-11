@@ -86,10 +86,15 @@ coupling.
    Talos rolled back: `FatalError`, and the node stays cordoned.
    The reconciler drains and uncordons by `NodeInfo.NodeName`, the hostname
    Talos registers as the Kubernetes Node name, never by the `Machine` name.
-   Workers are surged and replaced: the new node installs the desired version
-   from its machine config, and the old node is drained through
-   `WorkloadClient` (PDBs are waited on, never forced). Don't reimplement what
-   Talos already does.
+   Workers are surged and replaced, one per cluster at a time and only after
+   every control plane runs the target: the new node installs the desired
+   version from its machine config, and the old node is drained through
+   `WorkloadClient` (PDBs are waited on, never forced). The surge `Machine` is
+   an allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>`
+   and annotated `vitistack.io/replaces: <old Machine>`. v2 touches worker
+   `Machine`s only on clusters annotated
+   `vitistack.io/managed-by: talos-operator-v2` (ADRs 0012-0015). Don't
+   reimplement what Talos already does.
 8. **Policy in the reconciler, mechanics in adapters.** Ordering (CP-0 first,
    etcd quorum checks, one-at-a-time scale-down and upgrades, conditions,
    requeue delays) lives in `internal/controller/vitistack`. Adapters only
@@ -124,9 +129,10 @@ needs to wait or has performed a state-mutating external action:
    orphaned nodes.
 7. **Rolling upgrades** — if the desired Talos version differs from observed
    nodes: control planes first, in place (all CPs Running and Ready and etcd
-   healthy as every CP sees it, then `Upgrade` the next one); then workers, surge-and-replace (new `Machine` ->
-   apply config in maintenance mode -> new node Ready -> drain old node ->
-   delete old K8s Node and `Machine`).
+   healthy as every CP sees it, then `Upgrade` the next one); then workers, surge-and-replace, one step per pass (new `Machine` ->
+   IP, NetworkConfiguration, and maintenance mode -> apply config -> new node
+   on target and Ready -> drain old node -> delete old K8s Node -> delete old
+   `Machine`).
 8. **Steady state** — all phases converged: mark `Ready`, apply deterministic
    status (no-op if unchanged), and return with a long drift-check interval
    (e.g. 5m).
