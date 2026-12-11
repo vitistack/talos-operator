@@ -26,6 +26,7 @@ import (
 const (
 	testNamespace    = "tenant"
 	testClusterID    = "c1"
+	testProvider     = "talos"
 	testTalosVersion = "v1.14.7"
 	testSecretPrefix = "viticonfig-"
 	oldTalosVersion  = "v1.13.5"
@@ -163,7 +164,7 @@ func testCluster() *vitistackv1alpha1.KubernetesCluster {
 	return &vitistackv1alpha1.KubernetesCluster{
 		Name: "cluster", Namespace: testNamespace, Generation: 1,
 		Spec: vitistackv1alpha1.KubernetesClusterSpec{
-			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{ClusterId: testClusterID, Provider: "talos"},
+			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{ClusterId: testClusterID, Provider: testProvider},
 		},
 	}
 }

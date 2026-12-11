@@ -22,7 +22,6 @@ import (
 	. "github.com/onsi/gomega"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,23 +29,24 @@ import (
 
 var _ = Describe("KubernetesCluster Controller", func() {
 	It("writes the upgrade condition to the status on a real API server", func() {
-		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "kc-"}}
+		ns := &corev1.Namespace{GenerateName: "kc-"}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 
 		cluster := &vitistackv1alpha1.KubernetesCluster{
-			ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: ns.Name, Finalizers: []string{finalizerName}},
+			Name: "cluster", Namespace: ns.Name, Finalizers: []string{finalizerName},
 			Spec: vitistackv1alpha1.KubernetesClusterSpec{
 				Cluster: vitistackv1alpha1.KubernetesClusterSpecData{
 					ClusterUID: "00000000-0000-0000-0000-000000000001", ClusterId: testClusterID,
-					Provider: "talos", Datacenter: "dc", Region: "r", Zone: "z", Project: "p",
+					Provider: testProvider, Datacenter: "dc", Region: "r", Zone: "z", Project: "p",
 					Workspace: "w", Workorder: "wo", Environment: "dev", NetworkNamespaceName: "nn",
 					OSVersion: testTalosVersion,
 				},
 				Topology: vitistackv1alpha1.KubernetesClusterSpecTopology{
 					Version: "1.36.3",
 					ControlPlane: vitistackv1alpha1.KubernetesClusterSpecControlPlane{
-						Replicas: 1, Version: "1.36.3", Provider: "talos", MachineClass: "local",
-						Storage: []vitistackv1alpha1.KubernetesClusterStorage{},
+						Replicas: 1, Version: "1.36.3", Provider: testProvider, MachineClass: "local",
+						Metadata: vitistackv1alpha1.KubernetesClusterSpecMetadataDetails{Labels: map[string]string{}, Annotations: map[string]string{}},
+						Storage:  []vitistackv1alpha1.KubernetesClusterStorage{},
 					},
 					Workers: vitistackv1alpha1.KubernetesClusterWorkers{NodePools: []vitistackv1alpha1.KubernetesClusterNodePool{}},
 				},

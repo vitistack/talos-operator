@@ -42,9 +42,12 @@ explicit field?
 
 ## 4. `status.conditions`
 
-- No `observedGeneration` in the schema, so it's pruned, and v2's
-  `FatalError`-at-generation check never matches. Add it
-  (`int64`, `omitempty`).
+- Done (common branch, unreleased): `observedGeneration` (`int64`,
+  `omitempty`). Without it a typed status apply is rejected with "field not
+  declared in schema", because `statusapply` sets it on every condition.
+- Done (common branch, unreleased): `status.state`, `status.phase` and
+  `status.conditions` are optional. They were required, so the first status
+  apply on a cluster without status was rejected.
 - The list is atomic for server-side apply. v2 (SSA, force) and v1
   (`Status().Update`) will overwrite each other's conditions. Add
   `+listType=map` and `+listMapKey=type`; this needs unique `type` values in
