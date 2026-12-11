@@ -66,7 +66,7 @@ coupling.
    `NodeStateRunning`, `NodeStateUpgrading`) or `*RetryError{RetryAfter}`.
    The reconciler turns that into a `RequeueAfter` and returns immediately.
 7. **One unified upgrade & drift model, built on Talos.** Compare the desired
-   version (first iteration: the cluster's single `talosVersion`) against
+   version (first iteration: the cluster's single `spec.data.osVersion`) against
    observed nodes and change **one node at a time**, requeueing until settled.
    Control planes are upgraded in place. Since Talos 1.13 the upgrade API only
    installs, so the reconciler waits until every control plane is ready (etcd

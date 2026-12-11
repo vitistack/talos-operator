@@ -95,8 +95,10 @@ Notes:
 
 - **`internal/talos`**: table-driven unit tests (`t.Parallel()`) for error
   mapping (every gRPC status code and sentinel), version-specific config patch
-  generation, and tenant patch application. Use in-process gRPC stubs where RPC
-  translation is exercised.
-- **`internal/workload`**: table-driven unit tests against
-  `k8s.io/client-go/kubernetes/fake` covering node readiness, cordon/drain,
-  orphaned node cleanup, and label/taint/annotation reconciliation.
+  generation, and tenant patch application. RPCs run through the real Talos
+  client against an in-process mutual-TLS gRPC server on loopback
+  (`server_test.go`), with no test-only seam.
+- **`internal/workload`**: stdlib tests against an envtest API server started
+  in `TestMain` (real eviction, PodDisruptionBudget, and graceful-deletion
+  behaviour; no kubelet, so tests delete terminating pods themselves). They
+  skip when no envtest binaries are found.

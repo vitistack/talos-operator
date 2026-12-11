@@ -20,7 +20,7 @@ are real.
 | --- | --- | --- |
 | Talos nodes | `sudo talosctl cluster create qemu` | Linux/KVM or Apple Silicon (HVF, vmnet). Docker can't upgrade. |
 | Management cluster | Kind (`KIND_EXPERIMENTAL_PROVIDER=nerdctl` works) | Only CRDs and seeded objects. |
-| CRDs | `make install-vitistack-crds` | Uses `go.work`, so a local `common` with `talosVersion` works. |
+| CRDs | `make install-vitistack-crds` | Uses `go.work`, so a local `common` with `osVersion` works. |
 | Operator | `make run` on host | Host reaches the QEMU bridge / vmnet directly. |
 | Image cache | local registry mirror (`--registry-mirror`) | Fast recreate and upgrade. |
 
@@ -52,7 +52,7 @@ Talos v1.14.7 source shows two upgrade APIs:
   under a lock, then runs install, cordon/drain, and reboot on the node in the background.
 
 Decided: build on the new API. The operator owns the etcd gate, drain, reboot,
-and uncordon, as `talosctl` does with `nodedrain`. `upgradeControlPlane` drains
+and uncordon, as `talosctl` does, but without blocking (ADR 0011). `upgradeControlPlane` drains
 (`WorkloadClient.Drain`), installs (`TalosUpgrader.Upgrade`), and records the
 install; a later pass reboots; once the node is ready on a new boot a pass
 uncordons it (`WorkloadClient.Uncordon`) and clears the record. The experiments should still measure the window after `Reboot` in which
@@ -115,28 +115,40 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
 - A second `Reboot` while one runs is a no-op: the RPC returns success and the
   sequence fails with `ErrLocked`, only logged (Talos v1.14.7 source).
 
-### 3. Talos adapter (`internal/talos`), test-first
+### 3. Talos adapter (`internal/talos`), done
 
-Per the `talos-adapters` skill: a stateless `*talos.Client`, with talosconfig
-and node IP per call, a per-call timeout, and the client closed every call.
+A stateless `*talos.Client` (`Config{RPCTimeout, InstallTimeout, RetryAfter}`),
+with talosconfig and node IP per call. Each call dials the node directly (no
+apid proxy through another, maybe rebooting, node), under its own timeout,
+and closes the client.
 
-- `Node`: MachineStatus (COSI `runtime.MachineStatus`) + Version + boot ID
-  (`Read` of `/proc/sys/kernel/random/boot_id`, as talosctl does) → `NodeInfo`.
-- `ForfeitEtcdLeadership`: `EtcdForfeitLeadership` on the node; "only one
-  member" → nil.
-- `EtcdHealth`: `EtcdMemberList` + `EtcdAlarmList` on the node → `EtcdHealth`.
-- `Upgrade`: installer image from config + version; map errors
-  (Unavailable/DeadlineExceeded → `RetryError`; FailedPrecondition and
-  InvalidArgument → `RejectedError`; etcd pre-check failure → wrapped error).
-- Unit tests: error mapping and the proto-to-`NodeInfo` mapping with an
-  in-process gRPC fake (bufconn) whose responses copy what step 2 recorded.
-- Wire it in `cmd/main.go`.
+- `Node`: Version tag + COSI `MachineStatus` (stage, ready) + `HostnameStatus`
+  + `Read` of `/proc/sys/kernel/random/boot_id` → `NodeInfo`.
+- `EtcdHealth`: `EtcdMemberList{QueryLocal: true}` (the node's own view) +
+  `EtcdAlarmList` (NONE skipped) → `EtcdHealth`.
+- `ForfeitEtcdLeadership`: member list first; one member → nil without the
+  call (Talos answers it with an untyped error).
+- `Reboot`: default mode.
+- `Upgrade`: install image from the active machine config, tag set to the
+  target and digest dropped (keeps a factory schematic); `ImageService.Pull`
+  into the system containerd namespace (the installer only reads images from
+  there), then the `LifecycleService.Upgrade` stream until its exit code.
+  Bounded by `InstallTimeout`; non-zero or missing exit code → error.
+- Errors: Unavailable/DeadlineExceeded → `RetryError`; Unauthenticated,
+  PermissionDenied, Unimplemented (Talos < 1.13), InvalidArgument,
+  FailedPrecondition → `RejectedError`; anything else wrapped. Exception:
+  FailedPrecondition with exactly "another installation/upgrade is already in
+  progress" → `RetryError`, because the code alone doesn't separate the lock
+  from "machine is not installed".
+- Tests run the real Talos client against an in-process mutual-TLS gRPC server
+  on loopback (`internal/talos/server_test.go`) with a generated talosconfig
+  and a COSI state server over in-memory state.
 
-### 4. Desired version source for local runs
+### 4. Desired version source, done
 
-Add `spec.cluster.talosVersion` in the local `common` checkout only (not
-pushed), regenerate its CRDs, and replace the Reconcile TODO. Proposal for
-colleagues is in `docs/crd-changes.md`.
+Reconcile upgrades to `spec.data.osVersion` and does nothing while it is
+empty. The field is on common's `expand-kc-crd` branch; use `go.work` until it
+is released ([crd-changes.md](crd-changes.md)).
 
 ### 5. Live run and envtest
 
@@ -147,7 +159,6 @@ colleagues is in `docs/crd-changes.md`.
 
 ## Open decisions
 
-- Installer image for `Upgrade`: Image Factory URL + schematic from operator
-  config, per cluster, or from v1's `vmInstallImage.<provider>` / pinned
-  schematic? Affects the adapter config and v1 compatibility.
-- Interface method `ApplyMaintenanceConfig` has no caller yet (worker phase).
+- Installer image for `Upgrade`: now the node's own install image with the
+  tag swapped. Revisit if the schematic must change with the version.
+- `ApplyMaintenanceConfig` was removed from `TalosUpgrader`; the worker phase adds it back.

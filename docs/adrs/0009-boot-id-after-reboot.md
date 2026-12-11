@@ -21,4 +21,4 @@ is logged as a warning, then the node is finished and upgraded to the new one.
 **Consequences:** Needs `status.upgrade` in `vitistack/common`. The adapter
 reads the boot ID as talosctl does. Rebooting takes one extra pass. A failed
 status write only repeats the install before any reboot. After a rollback,
-changing `talosVersion` is the way out.
+changing `osVersion` is the way out.

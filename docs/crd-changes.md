@@ -8,10 +8,11 @@ objects drop new fields. Losing `status.upgrade` (item 2) breaks the
 one-node-at-a-time guarantee. Who besides v1 writes `KubernetesCluster`? (v1
 uses unstructured Get+Update, so it preserves unknown fields.)
 
-## 1. `spec.cluster.talosVersion`
+## 1. `spec.data.osVersion`
 
 - Optional string, one version per cluster. Unset means no upgrades.
-- Validation: `^v[0-9]+\.[0-9]+\.[0-9]+$`.
+  Added on the `expand-kc-crd` branch (Go: `Spec.Cluster.OSVersion`).
+- Later: validate the format (`^v[0-9]+\.[0-9]+\.[0-9]+$`) in a validating webhook.
 - Replaces v1's `upgrade.vitistack.io/talos-target` annotation.
 - Open: observed version in status, or a condition only?
 
