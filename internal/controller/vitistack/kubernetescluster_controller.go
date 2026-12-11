@@ -117,6 +117,9 @@ type WorkloadClient interface {
 // NodeInfo is the observed state of one Talos node.
 type NodeInfo struct {
 	State NodeState
+	// NodeName is the node's hostname, which Talos registers as its
+	// Kubernetes Node name.
+	NodeName string
 	// TalosVersion is normalised by the implementation, e.g. "v1.14.7".
 	TalosVersion string
 	// Ready is true when all Talos services are healthy, etcd included on
@@ -275,11 +278,13 @@ func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernet
 	return ctrl.Result{}, nil
 }
 
-// controlPlaneNode is a control plane Machine and the IP its Talos API listens on.
+// controlPlaneNode is a control plane Machine, the IP its Talos API listens
+// on, and the name of its Kubernetes Node.
 // TODO: is cpvip the correct terminology here
 type controlPlaneNode struct {
-	name string
-	ip   string
+	name     string
+	ip       string
+	nodeName string
 }
 
 // upgradeControlPlanes upgrades one control plane node at a time, in place and
@@ -336,10 +341,11 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		}
 
 		ips = append(ips, ip)
+		n := controlPlaneNode{name: m.Name, ip: ip, nodeName: info.NodeName}
 		if info.TalosVersion == talosVersion {
-			upgraded = append(upgraded, controlPlaneNode{name: m.Name, ip: ip})
+			upgraded = append(upgraded, n)
 		} else {
-			pending = append(pending, controlPlaneNode{name: m.Name, ip: ip})
+			pending = append(pending, n)
 		}
 	}
 
@@ -347,16 +353,16 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	// draining the next one.
 	// TODO: will the "upgraded" list ever have more than 1 machine?
 	for _, n := range upgraded {
-		uncordoned, err := r.Workload.Uncordon(ctx, kubeconfig, n.name)
+		uncordoned, err := r.Workload.Uncordon(ctx, kubeconfig, n.nodeName)
 		if err != nil {
 			return false, ctrl.Result{}, &stepError{
 				Reason:  reasonWorkloadUnreachable,
 				Message: "Could not uncordon control plane node " + n.name,
-				Err:     fmt.Errorf("uncordoning node %s: %w", n.name, err),
+				Err:     fmt.Errorf("uncordoning node %s: %w", n.nodeName, err),
 			}
 		}
 		if uncordoned {
-			log.Info("Uncordoned upgraded control plane node", "machine", n.name)
+			log.Info("Uncordoned upgraded control plane node", "machine", n.name, "node", n.nodeName)
 			statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Uncordoned control plane node "+n.name+" after upgrading it"))
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
@@ -395,13 +401,12 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, statusPatch *kcStatusPatch, talosconfig, kubeconfig []byte, target controlPlaneNode, talosVersion string) (ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 
-	// The Kubernetes Node is named after its Machine, as in v1.
-	drained, err := r.Workload.Drain(ctx, kubeconfig, target.name)
+	drained, err := r.Workload.Drain(ctx, kubeconfig, target.nodeName)
 	if err != nil {
 		return ctrl.Result{}, &stepError{
 			Reason:  reasonWorkloadUnreachable,
 			Message: "Could not drain control plane node " + target.name,
-			Err:     fmt.Errorf("draining node %s: %w", target.name, err),
+			Err:     fmt.Errorf("draining node %s: %w", target.nodeName, err),
 		}
 	}
 	if !drained {

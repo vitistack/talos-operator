@@ -34,6 +34,12 @@ const (
 	cp1 = "cp-1"
 	cp2 = "cp-2"
 
+	// Talos hostnames, and so Kubernetes Node names, differ from the Machine
+	// names so tests catch draining by the wrong name.
+	cp0Node = "node-0"
+	cp1Node = "node-1"
+	cp2Node = "node-2"
+
 	cp0IP = "10.0.0.0"
 	cp1IP = "10.0.0.1"
 	cp2IP = "10.0.0.2"
@@ -170,8 +176,8 @@ func controlPlanes() []client.Object {
 	}
 }
 
-func running(version string) NodeInfo {
-	return NodeInfo{State: NodeStateRunning, TalosVersion: version, Ready: true}
+func running(nodeName, version string) NodeInfo {
+	return NodeInfo{State: NodeStateRunning, NodeName: nodeName, TalosVersion: version, Ready: true}
 }
 
 func TestHandleUpdate(t *testing.T) {
@@ -258,9 +264,9 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "control plane not ready waits",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
 				cp1IP: {State: NodeStateRebooting, TalosVersion: oldTalosVersion},
-				cp2IP: running(oldTalosVersion),
+				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
@@ -271,8 +277,8 @@ func TestHandleUpdate(t *testing.T) {
 			name: "control plane running but not ready waits",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: {State: NodeStateRunning, TalosVersion: testTalosVersion},
-				cp1IP: running(oldTalosVersion),
-				cp2IP: running(oldTalosVersion),
+				cp1IP: running(cp1Node, oldTalosVersion),
+				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
@@ -282,9 +288,9 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "all control planes at desired version completes",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{},
@@ -294,15 +300,15 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "single pending control plane is upgraded without asking for the leader",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(oldTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonUpgradingControlPlane,
-			wantDrained:   []string{cp2},
+			wantDrained:   []string{cp2Node},
 			wantUpgraded:  []string{cp2IP},
 			wantRebooted:  []string{cp2IP},
 		},
@@ -310,9 +316,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "first pending control plane by name is upgraded",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(oldTalosVersion),
-					cp2IP: running(oldTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
 				},
 				leader: cp2IP,
 			},
@@ -320,7 +326,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:   conditionTalosUpgrading,
 			wantReason:      reasonUpgradingControlPlane,
-			wantDrained:     []string{cp0},
+			wantDrained:     []string{cp0Node},
 			wantUpgraded:    []string{cp0IP},
 			wantRebooted:    []string{cp0IP},
 			wantLeaderCalls: 1,
@@ -329,9 +335,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "etcd leader is upgraded last",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(oldTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				leader: cp0IP,
 			},
@@ -339,7 +345,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:      ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:   conditionTalosUpgrading,
 			wantReason:      reasonUpgradingControlPlane,
-			wantDrained:     []string{cp1},
+			wantDrained:     []string{cp1Node},
 			wantUpgraded:    []string{cp1IP},
 			wantRebooted:    []string{cp1IP},
 			wantLeaderCalls: 1,
@@ -372,9 +378,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "etcd leader unreachable requeues after its delay",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(oldTalosVersion),
-					cp2IP: running(oldTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
 				},
 				leaderErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
 			},
@@ -388,9 +394,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "etcd leader rejected is fatal",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(oldTalosVersion),
-					cp2IP: running(oldTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
 				},
 				leaderErr: &RejectedError{Message: "etcd is not configured"},
 			},
@@ -404,9 +410,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "etcd leader error is returned",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(oldTalosVersion),
-					cp2IP: running(oldTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
 				},
 				leaderErr: errBoom,
 			},
@@ -419,9 +425,9 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "kubeconfig missing from secret is an error",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(oldTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			objs: []client.Object{&corev1.Secret{
 				Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
@@ -434,66 +440,66 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "drain with pods left waits before upgrading",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(oldTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{podsLeft: true},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonDrainingNode,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 		},
 		{
 			name: "drain unreachable requeues after its delay",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(oldTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{drainErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonWorkloadUnreachable,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 		},
 		{
 			name: "drain rejected is fatal",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(oldTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{drainErr: &RejectedError{Message: "Node cp-0 does not exist"}},
 			objs:          controlPlanes(),
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 		},
 		{
 			name: "drain error is returned",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(oldTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{drainErr: errBoom},
 			objs:          controlPlanes(),
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 		},
 		{
 			name: "reboot unreachable requeues after its delay",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(testTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				rebootErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
 			},
@@ -501,7 +507,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonNodeUnreachable,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
 		},
@@ -509,9 +515,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "reboot rejected is fatal",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(testTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				rebootErr: &RejectedError{Message: "Reboot is not supported"},
 			},
@@ -519,7 +525,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
 		},
@@ -527,9 +533,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "reboot error is returned",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(testTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				rebootErr: errBoom,
 			},
@@ -537,7 +543,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
 		},
@@ -545,39 +551,39 @@ func TestHandleUpdate(t *testing.T) {
 			name: "upgraded control plane is uncordoned before the next is drained",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(testTalosVersion),
-					cp1IP: running(oldTalosVersion),
-					cp2IP: running(oldTalosVersion),
+					cp0IP: running(cp0Node, testTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
 				},
 				leader: cp2IP,
 			},
-			workload:       &fakeWorkload{cordoned: map[string]bool{cp0: true}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
 			objs:           controlPlanes(),
 			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:  conditionTalosUpgrading,
 			wantReason:     reasonUpgradingControlPlane,
-			wantUncordoned: []string{cp0},
+			wantUncordoned: []string{cp0Node},
 		},
 		{
 			name: "last upgraded control plane is uncordoned before completing",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
-			workload:       &fakeWorkload{cordoned: map[string]bool{cp2: true}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp2Node: true}},
 			objs:           controlPlanes(),
 			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:  conditionTalosUpgrading,
 			wantReason:     reasonUpgradingControlPlane,
-			wantUncordoned: []string{cp2},
+			wantUncordoned: []string{cp2Node},
 		},
 		{
 			name: "uncordon unreachable requeues after its delay",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{uncordonErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
 			objs:          controlPlanes(),
@@ -588,9 +594,9 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "uncordon rejected is fatal",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{uncordonErr: &RejectedError{Message: "Node cp-0 does not exist"}},
 			objs:          controlPlanes(),
@@ -601,9 +607,9 @@ func TestHandleUpdate(t *testing.T) {
 		{
 			name: "uncordon error is returned",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(testTalosVersion),
-				cp1IP: running(testTalosVersion),
-				cp2IP: running(testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			workload:      &fakeWorkload{uncordonErr: errBoom},
 			objs:          controlPlanes(),
@@ -615,9 +621,9 @@ func TestHandleUpdate(t *testing.T) {
 			name: "upgrade unreachable requeues after its delay",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(testTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				upgradeErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
 			},
@@ -625,16 +631,16 @@ func TestHandleUpdate(t *testing.T) {
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonNodeUnreachable,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
 		},
 		{
 			name: "upgrade rejected is fatal",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(testTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				upgradeErr: &RejectedError{Message: "Talos is not installed"},
 			},
@@ -642,16 +648,16 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
 		},
 		{
 			name: "upgrade error is returned",
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
-					cp0IP: running(oldTalosVersion),
-					cp1IP: running(testTalosVersion),
-					cp2IP: running(testTalosVersion),
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTalosVersion),
+					cp2IP: running(cp2Node, testTalosVersion),
 				},
 				upgradeErr: errBoom,
 			},
@@ -659,7 +665,7 @@ func TestHandleUpdate(t *testing.T) {
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
-			wantDrained:   []string{cp0},
+			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
 		},
 	}
@@ -815,9 +821,9 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 
 	talos := &fakeTalos{
 		nodes: map[string]NodeInfo{
-			cp0IP: running(oldTalosVersion),
-			cp1IP: running(oldTalosVersion),
-			cp2IP: running(oldTalosVersion),
+			cp0IP: running(cp0Node, oldTalosVersion),
+			cp1IP: running(cp1Node, oldTalosVersion),
+			cp2IP: running(cp2Node, oldTalosVersion),
 		},
 		leader: cp2IP,
 	}
