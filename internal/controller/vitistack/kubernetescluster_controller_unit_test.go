@@ -27,6 +27,7 @@ const (
 	testNamespace    = "tenant"
 	testClusterID    = "c1"
 	testTalosVersion = "v1.14.7"
+	testSecretPrefix = "viticonfig-"
 	oldTalosVersion  = "v1.13.5"
 	// earlierTalosVersion is a target the spec asked for before testTalosVersion.
 	earlierTalosVersion = "v1.14.0"
@@ -169,7 +170,7 @@ func testCluster() *vitistackv1alpha1.KubernetesCluster {
 
 func talosconfigSecret() *corev1.Secret {
 	return &corev1.Secret{
-		Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
+		Name: testClusterID, Namespace: testNamespace,
 		Data: map[string][]byte{
 			talosconfigKey: []byte("talosconfig"),
 			kubeconfigKey:  []byte("kubeconfig"),
@@ -270,7 +271,7 @@ func TestHandleUpdate(t *testing.T) {
 			name:  "talosconfig secret without talosconfig is an error",
 			talos: &fakeTalos{},
 			objs: []client.Object{&corev1.Secret{
-				Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
+				Name: testClusterID, Namespace: testNamespace,
 			}},
 			wantErr:       errAny,
 			wantCondition: conditionTalosUpgrading,
@@ -692,7 +693,7 @@ func TestHandleUpdate(t *testing.T) {
 				cp2IP: running(cp2Node, testTalosVersion),
 			}},
 			objs: []client.Object{&corev1.Secret{
-				Name: "talosconfig-" + testClusterID, Namespace: testNamespace,
+				Name: testClusterID, Namespace: testNamespace,
 				Data: map[string][]byte{talosconfigKey: []byte("talosconfig")},
 			}},
 			wantErr:       errAny,
@@ -1376,6 +1377,37 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 				t.Errorf("upgraded = %v, want %v", talos.upgraded, tt.wantUpgraded)
 			}
 		})
+	}
+}
+
+func TestHandleUpdateReadsSecretWithConfiguredPrefix(t *testing.T) {
+	t.Parallel()
+
+	secret := talosconfigSecret()
+	secret.Name = testSecretPrefix + testClusterID
+	objs := append(controlPlanes()[1:], secret)
+	talos := &fakeTalos{nodes: map[string]NodeInfo{
+		cp0IP: running(cp0Node, oldTalosVersion),
+		cp1IP: running(cp1Node, oldTalosVersion),
+		cp2IP: running(cp2Node, oldTalosVersion),
+	}}
+	r := &KubernetesClusterReconciler{
+		Client:   fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objs...).Build(),
+		Talos:    talos,
+		Workload: &fakeWorkload{},
+		Config:   ControllerConfig{SecretPrefix: testSecretPrefix},
+	}
+
+	cluster := testCluster()
+	statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.handleUpdate(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {
+		t.Errorf("upgraded = %v, want %v", talos.upgraded, want)
 	}
 }
 

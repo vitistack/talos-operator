@@ -9,11 +9,16 @@ import (
 
 const (
 	envContinualPoll = "CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS"
+	// envSecretPrefix is the variable v1 reads for the same prefix.
+	envSecretPrefix = "SECRET_PREFIX"
 )
 
 // ControllerConfig holds configurable values for controllers, i.e. poll intervals, backoff, etc
 type ControllerConfig struct {
 	ContinualRequeuePollInterval time.Duration
+	// SecretPrefix plus the cluster ID names the Secret that holds a
+	// cluster's talosconfig and kubeconfig. v1 reads the same variable.
+	SecretPrefix string
 }
 
 // LookupFunc looks up an environment variable, like os.LookupEnv.
@@ -33,6 +38,8 @@ func LoadConfig(lookupFunc LookupFunc) (ControllerConfig, error) {
 	} else {
 		errs = append(errs, fmt.Errorf("missing env var %s", envContinualPoll))
 	}
+
+	cfg.SecretPrefix, _ = lookupFunc(envSecretPrefix) // optional; empty as in v1
 
 	if err := errors.Join(errs...); err != nil {
 		return ControllerConfig{}, err

@@ -11,8 +11,9 @@ grounded in observed Talos behaviour.
 The control-plane upgrade phase reads only these from the management cluster:
 `KubernetesCluster`, `Machine`s (labels `vitistack.io/clusterid`,
 `vitistack.io/node-role`, `status.publicIPAddresses[0]`), and Secret
-`talosconfig-<clusterId>`. All three can be seeded by hand; the Talos nodes
-are real.
+`$SECRET_PREFIX<clusterId>` (keys `talosconfig`, `kube.config`; the prefix is
+empty by default, as in v1). All three are
+seeded by `hack/seed-talos-local.sh`; the Talos nodes are real.
 
 ## Components
 
@@ -31,11 +32,14 @@ are real.
 - Talos nodes: done in `test/local/` (`talos-local.sh up|down|status|env`,
   `make talos-local-up|status|down`). The README there has the manual upgrade
   procedure and experiments.
-- Still to do: Kind management cluster, `make install-vitistack-crds`, and
-  `seed`: namespace, `KubernetesCluster` (provider `talos`, fixed `clusterId`),
-  one `Machine` per node with labels, `status.publicIPAddresses` patched via
-  `--subresource=status`, and Secret `talosconfig-<clusterId>` holding the
-  QEMU cluster's talosconfig.
+- Management cluster: create a Kind cluster, run `make install-vitistack-crds`,
+  then `hack/seed-talos-local.sh apply` (namespace, `KubernetesCluster`, one
+  control plane `Machine` per node, credentials Secret). It ignores
+  `$KUBECONFIG` (the rig's `env` points it at the Talos cluster) and uses
+  `SEED_KUBECONFIG`/`SEED_CONTEXT`. `make run` (in a shell without the rig's
+  `env`, or with `KUBECONFIG` set to the management cluster), then
+  `hack/seed-talos-local.sh upgrade [version]` sets `spec.data.osVersion`;
+  `delete` removes it all.
 - Optional: a registry mirror container (nerdctl) to pre-pull installer images.
 
 ### 2. Experiments with `talosctl` only (before writing adapter code)

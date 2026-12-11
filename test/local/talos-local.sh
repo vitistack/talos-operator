@@ -185,6 +185,7 @@ export CP_IPS="$(cp_ips)"
 export WORKER_IPS="$(worker_ips)"
 export FROM="$FROM"
 export TO="$TO"
+export K8S="$K8S"
 export INSTALLER="$INSTALLER"
 EOF
 }

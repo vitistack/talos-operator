@@ -248,9 +248,9 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
 	// get talosconfig from secret for communication with the talos cluster (upgrade, etc)
 	// get kubeconfig from secret for communication with the k8s cluster (cordon/drain/uncordon)
-	// TODO: set prefix as const or configurable via env
+	// TODO: change to clusterid-credentials when phasing out v1
 	var secret corev1.Secret
-	key := client.ObjectKey{Namespace: kubernetesCluster.Namespace, Name: "talosconfig-" + kubernetesCluster.Spec.Cluster.ClusterId}
+	key := client.ObjectKey{Namespace: kubernetesCluster.Namespace, Name: r.Config.SecretPrefix + kubernetesCluster.Spec.Cluster.ClusterId}
 	err := r.Get(ctx, key, &secret)
 	if apierrors.IsNotFound(err) {
 		statusPatch.SetCondition(upgradingCondition(reasonWaitingForCredentials, "Waiting for the cluster's talosconfig Secret"))

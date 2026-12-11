@@ -29,7 +29,7 @@ arguments to list them. State, `talosconfig`, and `kubeconfig` live in
 `test/local/.state/`, which is gitignored. Your own kubeconfig and talosconfig are
 not touched.
 
-`env` exports `TALOSCONFIG`, `KUBECONFIG`, `CP_IPS`, `WORKER_IPS`, `FROM`, `TO`, and
+`env` exports `TALOSCONFIG`, `KUBECONFIG`, `CP_IPS`, `WORKER_IPS`, `FROM`, `TO`, `K8S`, and
 `INSTALLER`. With the defaults, control planes are `10.5.0.2-4` and the worker is
 `10.5.0.5`.
 
