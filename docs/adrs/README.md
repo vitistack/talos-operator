@@ -1,7 +1,15 @@
 # Architecture decision records
 
-One file per decision: context, decision, consequences. Supersede a decision
-with a new ADR; don't rewrite an accepted one.
+An architecture decision record (ADR) captures one significant design choice:
+the problem we faced, what we decided, and what follows from it. Read them to
+learn why talos-operator v2 works the way it does; read
+[ARCHITECTURE.md](../ARCHITECTURE.md) for how it fits together.
+
+Each file holds one decision with a status line (e.g. `Accepted, 2026-12`)
+and three parts: **Context**, **Decision**, and **Consequences**. Write a new
+ADR when a choice is hard to reverse or would surprise a newcomer; the
+[`adr` skill](../../.github/skills/adr/SKILL.md) describes the format. Supersede a
+decision with a new ADR; don't rewrite an accepted one.
 
 | ADR | Decision |
 |---|---|

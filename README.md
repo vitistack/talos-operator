@@ -1,8 +1,32 @@
 # talos-operator
-// TODO(user): Add simple overview of use/purpose
 
-## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+A Kubernetes operator that reconciles vitistack `KubernetesCluster` resources
+into Talos Linux clusters.
+
+## v2: scope of the first iteration
+
+v2 is a rewrite that runs alongside v1 and takes over cluster lifecycle one
+step at a time. The first iteration only upgrades the Talos version of
+existing clusters; v1 keeps creating, scaling, and deleting them.
+
+- **Control planes** are upgraded in place, one node at a time, behind an etcd
+  health gate.
+- **Workers** are replaced by surge-and-replace: a new node joins before the
+  old one is drained and removed. v2 only touches workers of clusters
+  annotated `vitistack.io/managed-by: talos-operator-v2`.
+
+Later iterations gradually move the rest of the lifecycle (Kubernetes
+upgrades, scaling, bring-up, deletion) from v1 to v2 until v1 can be retired.
+
+## Documentation
+
+- [Implementation plan](docs/implementation-plan.md): what is done and what is left.
+- [Architecture](docs/ARCHITECTURE.md): how the operator is built and why.
+- [Architecture decision records](docs/adrs/README.md): one file per decision.
+- [Control plane upgrade strategies](docs/cp-upgrade-strategies.md): how Cluster API and Sidero compare with our approach.
+- [CRD changes](docs/crd-changes.md): proposed changes to `vitistack/common`.
+- [Local Talos rig](docs/talos-local.md): run the operator against real Talos nodes in QEMU.
+- [AGENTS.md](AGENTS.md) and [.github/skills](.github/skills): coding rules for humans and AI agents.
 
 ## Getting Started
 
