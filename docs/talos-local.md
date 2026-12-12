@@ -85,7 +85,7 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
 `test/local/README.md` checks both claims.
 
 - Time from `Upgrade` RPC return until `MachineStatus` stage leaves `running`
-  (the window behind `TestHandleUpdateNeverUpgradesTwoNodes`).
+  (the window behind `TestHandleUpgradesNeverUpgradesTwoNodes`).
 - Full stage/ready sequence during an upgrade, and what the Version API returns
   while rebooting.
 - A second `Upgrade` call while one is running: what error and code?
@@ -101,7 +101,7 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
 `Reboot` RPC, which returned in 47 ms (±0.5 s):
 
 | From | Stage | Ready | Boot ID |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 0 s | `running` | true | old |
 | ~4 s | `rebooting` | **true** | old |
 | ~45 s | API `Unavailable` | | |
@@ -130,7 +130,7 @@ apid proxy through another, maybe rebooting, node), under its own timeout,
 and closes the client.
 
 - `Node`: Version tag + COSI `MachineStatus` (stage, ready) + `HostnameStatus`
-  + `Read` of `/proc/sys/kernel/random/boot_id` → `NodeInfo`.
+  - `Read` of `/proc/sys/kernel/random/boot_id` → `NodeInfo`.
 - `EtcdHealth`: `EtcdMemberList{QueryLocal: true}` (the node's own view) +
   `EtcdAlarmList` (NONE skipped) → `EtcdHealth`.
 - `ForfeitEtcdLeadership`: member list first; one member → nil without the

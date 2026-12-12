@@ -279,7 +279,7 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 	}
 }
 
-func TestHandleUpdateReadsSecretWithConfiguredPrefix(t *testing.T) {
+func TestHandleUpgradeReadsSecretWithConfiguredPrefix(t *testing.T) {
 	t.Parallel()
 
 	secret := talosconfigSecret()
@@ -302,7 +302,7 @@ func TestHandleUpdateReadsSecretWithConfiguredPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.handleUpdate(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
+	if _, err := r.handleUpgrades(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {

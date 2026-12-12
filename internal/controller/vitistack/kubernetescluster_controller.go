@@ -153,12 +153,12 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if talosVersion == "" {
 		return ctrl.Result{}, nil
 	}
-	return r.handleUpdate(ctx, &kubernetesCluster, statusPatch, talosVersion)
+	return r.handleUpgrades(ctx, &kubernetesCluster, statusPatch, talosVersion)
 }
 
-// handleUpdate rolls the cluster to talosVersion: control planes in place
+// handleUpgrades rolls the cluster to talosVersion: control planes in place
 // first, then workers.
-func (r *KubernetesClusterReconciler) handleUpdate(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
+func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
 	// get talosconfig from secret for communication with the talos cluster (upgrade, etc)
 	// get kubeconfig from secret for communication with the k8s cluster (cordon/drain/uncordon)
 	// TODO: change to clusterid-credentials when phasing out v1

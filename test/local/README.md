@@ -43,7 +43,7 @@ TALOS_LOCAL_TO=v1.14.8 TALOS_LOCAL_K8S=1.37.1`. Kubernetes must be inside the
 one too, so this is the first thing to understand.
 
 | | LifecycleService (new, Talos > 1.13.0-alpha.2) | MachineService (legacy, `--legacy`) |
-|---|---|---|
+| --- | --- | --- |
 | RPC | `LifecycleService.Upgrade`, streaming | `MachineService.Upgrade`, unary |
 | What the node does | Runs the installer to disk; the stream ends with an exit code | Pre-checks, then runs the whole upgrade sequence in the background |
 | etcd safety check | **None on the node** | Takes an etcd lock for the pre-check only (released when the RPC returns); `ValidateForUpgrade` refuses if quorum would break (`--force` skips this) |
@@ -128,6 +128,7 @@ the command, the output, the gRPC code, and timings, then copy the results into
 `docs/talos-local.md`.
 
 1. **Steps of the new path.** Run them by hand to see what the operator must do:
+
    ```bash
    talosctl -n "$NODE" upgrade --image "$INSTALLER:$TO" --no-reboot  # install only; no drain, no reboot
    talosctl -n "$NODE" get machinestatus                        # still running? what stage?
@@ -136,9 +137,10 @@ the command, the output, the gRPC code, and timings, then copy the results into
    talosctl -n "$NODE" reboot
    kubectl uncordon <node>
    ```
+
 2. **Legacy path for comparison:** `talosctl -n "$NODE" upgrade --legacy --image ...
    --wait=false`. How long until `machinestatus` leaves `running` after the RPC
-   returns? This is the window behind `TestHandleUpdateNeverUpgradesTwoNodes`.
+   returns? This is the window behind `TestHandleUpgradesNeverUpgradesTwoNodes`.
 3. **Double upgrade.** Start an upgrade and, while it runs, call it again on the
    same node from a second terminal (with both paths). Which code and message?
    Then upgrade two different control planes at the same time with `--legacy`:
@@ -148,7 +150,6 @@ the command, the output, the gRPC code, and timings, then copy the results into
    - with `--legacy`, does the etcd pre-check refuse, and with what error?
    - with the new path, does anything refuse? The node does not check, so the
      operator must.
-
 
    `talosctl cluster` can't start a stopped VM; run `down` and `up` afterwards.
 5. **Leader movement.** Leader before and after each step. Does it move when a

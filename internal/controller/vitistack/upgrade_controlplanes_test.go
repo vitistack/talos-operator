@@ -20,7 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-func TestHandleUpdate(t *testing.T) {
+func TestHandleUpgrades(t *testing.T) {
 	t.Parallel()
 
 	errBoom := errors.New("boom")
@@ -836,7 +836,7 @@ func TestHandleUpdate(t *testing.T) {
 					WithMachine(u.Machine).WithBootID(u.BootID).WithTalosVersion(u.TalosVersion))
 			}
 
-			res, err := r.handleUpdate(testCtx(t), cluster, statusPatch, testTalosVersion)
+			res, err := r.handleUpgrades(testCtx(t), cluster, statusPatch, testTalosVersion)
 
 			if tt.wantErr == errAny {
 				if err == nil {
@@ -894,7 +894,7 @@ func (h recordingHandler) WithGroup(string) slog.Handler      { return h }
 // A rollback while the spec still asks for the installed version is fatal and
 // visible in the condition. Once the spec has moved on, the node is upgraded
 // again, so the rollback would go unnoticed without a warning.
-func TestHandleUpdateWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
+func TestHandleUpgradesWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -930,7 +930,7 @@ func TestHandleUpdateWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 			var records []slog.Record
 			ctx := logr.NewContext(t.Context(), logr.FromSlogHandler(recordingHandler{records: &records}))
 
-			if _, err := r.handleUpdate(ctx, cluster, statusPatch, testTalosVersion); err != nil {
+			if _, err := r.handleUpgrades(ctx, cluster, statusPatch, testTalosVersion); err != nil {
 				t.Fatal(err)
 			}
 
@@ -946,7 +946,7 @@ func TestHandleUpdateWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 // installs the new one, so the next pass can still see it Running, Ready, and
 // on the old version. The next pass must pick the same node: the target may not
 // depend on which node leads etcd.
-func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
+func TestHandleUpgradeNeverUpgradesTwoNodes(t *testing.T) {
 	t.Parallel()
 
 	talos := &fakeTalos{
@@ -969,7 +969,7 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.handleUpdate(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
+		if _, err := r.handleUpgrades(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -986,7 +986,7 @@ func TestHandleUpdateNeverUpgradesTwoNodes(t *testing.T) {
 // after Reboot returns, the node reports the old version as running and ready
 // for a few seconds, and a pass in that window must not install again. Passes
 // in the window may repeat Reboot; Talos ignores a reboot while one runs.
-func TestHandleUpdateRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
+func TestHandleUpgradesRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 	t.Parallel()
 
 	talos := &fakeTalos{nodes: map[string]NodeInfo{
@@ -1019,7 +1019,7 @@ func TestHandleUpdateRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 			statusPatch.Status().WithUpgrade(vitistackv1alpha1ac.KubernetesClusterUpgradeStatus().
 				WithMachine(u.Machine).WithBootID(u.BootID).WithTalosVersion(u.TalosVersion))
 		}
-		if _, err := r.handleUpdate(testCtx(t), &got, statusPatch, testTalosVersion); err != nil {
+		if _, err := r.handleUpgrades(testCtx(t), &got, statusPatch, testTalosVersion); err != nil {
 			t.Fatal(err)
 		}
 		if err := statusPatch.Apply(testCtx(t), c, StatusFieldOwner, client.ForceOwnership); err != nil {

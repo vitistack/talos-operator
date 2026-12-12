@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-// Worker machine IPs used by TestHandleUpdateWorkers.
+// Worker machine IPs used by TestHandleUpgradeWorkers.
 const (
 	wrk0IP = "10.0.1.0"
 	wrk1IP = "10.0.1.1"
@@ -73,7 +73,7 @@ func failWorkerList(err error) interceptor.Funcs {
 	}}
 }
 
-func TestHandleUpdateWorkers(t *testing.T) {
+func TestHandleUpgradeWorkers(t *testing.T) {
 	t.Parallel()
 
 	errBoom := errors.New("boom")
@@ -320,7 +320,7 @@ func TestHandleUpdateWorkers(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			res, err := r.handleUpdate(testCtx(t), tt.cluster, statusPatch, testTalosVersion)
+			res, err := r.handleUpgrades(testCtx(t), tt.cluster, statusPatch, testTalosVersion)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
