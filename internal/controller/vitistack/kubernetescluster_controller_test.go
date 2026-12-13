@@ -19,27 +19,30 @@ package vitistack
 import (
 	"bytes"
 
-	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// testNamespacePrefix names the namespace each spec creates.
+const testNamespacePrefix = "kc-"
+
 var _ = Describe("KubernetesCluster Controller", func() {
 	It("writes the upgrade condition to the status on a real API server", func() {
-		ns := &corev1.Namespace{GenerateName: "kc-"}
+		ns := &corev1.Namespace{GenerateName: testNamespacePrefix}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 
 		cluster := envtestCluster(ns.Name)
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
 
 		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: &fakeTalos{}, Workload: &fakeWorkload{}}
-		res, err := r.Reconcile(logr.NewContext(ctx, logr.Discard()), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res).To(Equal(ctrl.Result{RequeueAfter: requeueUpgradeWait}))
 
@@ -48,8 +51,28 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(got.Status.Conditions).To(ContainElement(HaveField("Reason", reasonWaitingForCredentials)))
 	})
 
+	It("lets a cluster handed back to v1 be deleted", func() {
+		ns := &corev1.Namespace{GenerateName: testNamespacePrefix}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+
+		cluster := envtestCluster(ns.Name)
+		cluster.Annotations = nil
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
+
+		talos := &fakeTalos{}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, Workload: &fakeWorkload{}}
+		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(ctrl.Result{}))
+		Expect(talos.upgraded).To(BeEmpty())
+
+		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &vitistackv1alpha1.KubernetesCluster{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "cluster still exists: %v", err)
+	})
+
 	It("creates one surge machine for the outdated worker of a managed cluster and waits for it", func() {
-		ns := &corev1.Namespace{GenerateName: "kc-"}
+		ns := &corev1.Namespace{GenerateName: testNamespacePrefix}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 		Expect(k8sClient.Create(ctx, &corev1.Secret{
 			Name: testClusterID, Namespace: ns.Name,
@@ -57,7 +80,6 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		})).To(Succeed())
 
 		cluster := envtestCluster(ns.Name)
-		cluster.Annotations = map[string]string{vitistackv1alpha1.ManagedByAnnotation: managedByV2}
 		cluster.Spec.Topology.Workers.NodePools = []vitistackv1alpha1.KubernetesClusterNodePool{{
 			Name: "a", MachineClass: "local", Provider: testProvider, Version: testK8sVersion, Replicas: 2,
 			Autoscaling: vitistackv1alpha1.KubernetesClusterAutoscalingSpec{ScalingRules: []string{}},
@@ -90,7 +112,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 			Rand: bytes.NewReader([]byte{0xd3, 0x4d, 0xbe, 0xef}),
 		}
 		reconcile := func() ctrl.Result {
-			res, err := r.Reconcile(logr.NewContext(ctx, logr.Discard()), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 			Expect(err).NotTo(HaveOccurred())
 			return res
 		}
@@ -127,6 +149,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 func envtestCluster(namespace string) *vitistackv1alpha1.KubernetesCluster {
 	return &vitistackv1alpha1.KubernetesCluster{
 		Name: "cluster", Namespace: namespace, Finalizers: []string{finalizerName},
+		Annotations: map[string]string{vitistackv1alpha1.ManagedByAnnotation: managedByV2},
 		Spec: vitistackv1alpha1.KubernetesClusterSpec{
 			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{
 				ClusterUID: "00000000-0000-0000-0000-000000000001", ClusterId: testClusterID,

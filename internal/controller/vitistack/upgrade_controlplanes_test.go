@@ -129,16 +129,17 @@ func TestHandleUpgrades(t *testing.T) {
 			wantReason:    reasonWaitingForNodes,
 		},
 		{
-			name: "all control planes at desired version stops at workers it does not manage",
+			name: "all nodes at desired version completes",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp0IP:  running(cp0Node, testTalosVersion),
+				cp1IP:  running(cp1Node, testTalosVersion),
+				cp2IP:  running(cp2Node, testTalosVersion),
+				wrk0IP: running("worker-0", testTalosVersion),
 			}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{},
 			wantCondition: conditionTalosUpgrading,
-			wantReason:    reasonWorkersNotManaged,
+			wantReason:    reasonUpgradeCompleted,
 		},
 		{
 			name: "single pending control plane is installed and recorded",

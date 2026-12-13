@@ -91,9 +91,9 @@ coupling.
    version from its machine config, and the old node is drained through
    `WorkloadClient` (PDBs are waited on, never forced). The surge `Machine` is
    an allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>` (at most 32 bytes)
-   and annotated `vitistack.io/replaces: <old Machine>`. v2 touches worker
-   `Machine`s only on clusters annotated
-   `vitistack.io/managed-by: talos-operator-v2` (ADRs 0012-0015). Don't
+   and annotated `vitistack.io/replaces: <old Machine>`. v2 acts only on clusters annotated
+   `vitistack.io/managed-by: talos-operator-v2` and releases its finalizer
+   on all others (ADRs 0013-0016). Don't
    reimplement what Talos already does.
 8. **Policy in the reconciler, mechanics in adapters.** Ordering (CP-0 first,
    etcd quorum checks, one-at-a-time scale-down and upgrades, conditions,

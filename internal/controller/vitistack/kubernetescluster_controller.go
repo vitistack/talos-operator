@@ -23,6 +23,7 @@ import (
 	"io"
 	"time"
 
+	logr "github.com/go-logr/logr"
 	"github.com/vitistack/common/pkg/operator/finalizers/v2"
 	"github.com/vitistack/common/pkg/operator/statusapply"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
@@ -33,7 +34,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 const (
@@ -49,8 +49,8 @@ const (
 
 	controlPlaneRole = "control-plane"
 	workerRole       = "worker"
-	// managedByV2 on a KubernetesCluster's managed-by annotation hands its
-	// worker Machines to this operator (ADR 0012).
+	// managedByV2 on a KubernetesCluster's managed-by annotation hands the
+	// cluster to this operator (ADR 0016).
 	managedByV2    = "talos-operator-v2"
 	talosconfigKey = "talosconfig"
 	// kubeconfigKey is the workload cluster's kubeconfig in the same Secret,
@@ -63,7 +63,6 @@ const (
 	reasonWaitingForNodes       = "WaitingForNodes"
 	reasonNodeUnreachable       = "NodeUnreachable"
 	reasonUpgradeCompleted      = "Completed"
-	reasonWorkersNotManaged     = "WorkersNotManaged"
 )
 
 // upgradingCondition reports a Talos upgrade that is running or waiting.
@@ -112,15 +111,26 @@ func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
 func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
-	_ = logf.FromContext(ctx)
+	logger := logr.FromContextAsSlogLogger(ctx)
 
 	var kubernetesCluster vitistackv1alpha1.KubernetesCluster
 	if err := r.Get(ctx, req.NamespacedName, &kubernetesCluster); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// todo better variable for "talos"
+	// TODO: better variable for "talos"
 	if kubernetesCluster.Spec.Cluster.Provider != "talos" {
+		return ctrl.Result{}, nil
+	}
+
+	// TODO: remove this restriction once v1 is trimmed or retired (ADR 0016).
+	if kubernetesCluster.Annotations[vitistackv1alpha1.ManagedByAnnotation] != managedByV2 {
+		// Taking the annotation away hands the cluster back to v1; release our
+		// finalizer so deleting the cluster does not hang on v2.
+		if _, err := finalizers.Remove(ctx, r, &kubernetesCluster, finalizerName); err != nil {
+			return ctrl.Result{}, fmt.Errorf("removing finalizer from %s: %w", kubernetesCluster.Name, err)
+		}
+		logger.Debug("Skipped KubernetesCluster not managed by v2")
 		return ctrl.Result{}, nil
 	}
 
@@ -159,6 +169,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 // handleUpgrades rolls the cluster to talosVersion: control planes in place
 // first, then workers.
 func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
+	logger := logr.FromContextAsSlogLogger(ctx)
 	// get talosconfig from secret for communication with the talos cluster (upgrade, etc)
 	// get kubeconfig from secret for communication with the k8s cluster (cordon/drain/uncordon)
 	// TODO: change to clusterid-credentials when phasing out v1
@@ -191,6 +202,7 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 	}
 
 	// upgrade control planes in place
+	logger.Debug("upgrading control planes in-place")
 	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, talosVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
@@ -199,17 +211,7 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 		return res, nil
 	}
 
-	// v1 still owns the worker Machines of clusters not handed to v2.
-	if kubernetesCluster.Annotations[vitistackv1alpha1.ManagedByAnnotation] != managedByV2 {
-		statusPatch.SetCondition(&metav1.Condition{
-			Type:    conditionTalosUpgrading,
-			Status:  metav1.ConditionFalse,
-			Reason:  reasonWorkersNotManaged,
-			Message: "All control plane nodes run Talos " + talosVersion + "; workers are not managed by " + managedByV2,
-		})
-		return ctrl.Result{}, nil
-	}
-
+	logger.Debug("upgrading worker nodes with surge-and-replace")
 	done, res, err = r.upgradeWorkers(ctx, kubernetesCluster, statusPatch, talosconfig, talosVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)

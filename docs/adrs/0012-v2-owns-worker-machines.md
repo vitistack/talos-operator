@@ -1,6 +1,6 @@
 # 0012: v2 owns worker Machines on annotated clusters
 
-Accepted, 2026-12.
+Superseded by 0016.
 
 **Context:** v1 reconciles worker Machines by name (`<clusterId>-wrk<N>`): it
 recreates missing ones, deletes extra ones, and tracks configured nodes in the

@@ -39,7 +39,7 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 
 ## Worker replacement
 
-- [x] Run the worker phase only on clusters annotated `vitistack.io/managed-by: talos-operator-v2` (ADR 0012).
+- [x] Act only on clusters annotated `vitistack.io/managed-by: talos-operator-v2` and release the finalizer on all others (ADR 0016).
 - [x] Find the oldest outdated worker after all control planes have converged (ADR 0014).
 - [x] Create one surge Machine cloned from an allowlist with a `replaces` annotation (ADR 0013).
 - [x] Wait on an in-flight replacement and report a failed or deleting surge in the condition.

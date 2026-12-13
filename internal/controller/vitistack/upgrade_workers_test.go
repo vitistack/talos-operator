@@ -37,11 +37,9 @@ func worker(name, pool, ip string, minutes int) *vitistackv1alpha1.Machine {
 	return m
 }
 
-// managedCluster returns a cluster whose workers v2 manages, with the given
-// node pools in spec order.
+// managedCluster returns a cluster with the given node pools in spec order.
 func managedCluster(pools ...string) *vitistackv1alpha1.KubernetesCluster {
 	c := testCluster()
-	c.Annotations = map[string]string{vitistackv1alpha1.ManagedByAnnotation: managedByV2}
 	for _, p := range pools {
 		c.Spec.Topology.Workers.NodePools = append(c.Spec.Topology.Workers.NodePools, vitistackv1alpha1.KubernetesClusterNodePool{Name: p})
 	}
@@ -108,26 +106,6 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 		// wantMachine is the worker the condition message must name.
 		wantMachine string
 	}{
-		{
-			name:       "cluster without the managed-by annotation leaves workers alone",
-			cluster:    testCluster(),
-			talos:      convergedTalos(nil),
-			workers:    []client.Object{worker("wrk-a", "a", wrk0IP, 0)},
-			wantStatus: metav1.ConditionFalse,
-			wantReason: reasonWorkersNotManaged,
-		},
-		{
-			name: "cluster managed by another operator leaves workers alone",
-			cluster: func() *vitistackv1alpha1.KubernetesCluster {
-				c := managedCluster("a")
-				c.Annotations[vitistackv1alpha1.ManagedByAnnotation] = "talos-operator"
-				return c
-			}(),
-			talos:      convergedTalos(nil),
-			workers:    []client.Object{worker("wrk-a", "a", wrk0IP, 0)},
-			wantStatus: metav1.ConditionFalse,
-			wantReason: reasonWorkersNotManaged,
-		},
 		{
 			name:       "no workers completes",
 			cluster:    managedCluster("a"),

@@ -12,8 +12,10 @@ existing clusters; v1 keeps creating, scaling, and deleting them.
 - **Control planes** are upgraded in place, one node at a time, behind an etcd
   health gate.
 - **Workers** are replaced by surge-and-replace: a new node joins before the
-  old one is drained and removed. v2 only touches workers of clusters
-  annotated `vitistack.io/managed-by: talos-operator-v2`.
+  old one is drained and removed.
+
+v2 only acts on clusters annotated `vitistack.io/managed-by: talos-operator-v2`;
+removing the annotation hands the cluster back to v1.
 
 Later iterations gradually move the rest of the lifecycle (Kubernetes
 upgrades, scaling, bring-up, deletion) from v1 to v2 until v1 can be retired.

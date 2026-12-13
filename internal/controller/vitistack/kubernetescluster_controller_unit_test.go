@@ -165,6 +165,7 @@ func testScheme(t *testing.T) *runtime.Scheme {
 func testCluster() *vitistackv1alpha1.KubernetesCluster {
 	return &vitistackv1alpha1.KubernetesCluster{
 		Name: "cluster", Namespace: testNamespace, Generation: 1,
+		Annotations: map[string]string{vitistackv1alpha1.ManagedByAnnotation: managedByV2},
 		Spec: vitistackv1alpha1.KubernetesClusterSpec{
 			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{ClusterId: testClusterID, Provider: testProvider},
 		},
@@ -253,9 +254,11 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 			cluster := testCluster()
 			cluster.Finalizers = []string{finalizerName}
 			cluster.Spec.Cluster.OSVersion = tt.osVersion
+			// Without workers the pass ends once the control planes converge.
+			objs := slices.DeleteFunc(controlPlanes(), func(o client.Object) bool { return o.GetName() == "worker-0" })
 			c := fake.NewClientBuilder().
 				WithScheme(testScheme(t)).
-				WithObjects(append(controlPlanes(), cluster)...).
+				WithObjects(append(objs, cluster)...).
 				WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
 				Build()
 			talos := &fakeTalos{nodes: map[string]NodeInfo{
@@ -307,6 +310,72 @@ func TestHandleUpgradeReadsSecretWithConfiguredPrefix(t *testing.T) {
 	}
 	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {
 		t.Errorf("upgraded = %v, want %v", talos.upgraded, want)
+	}
+}
+
+// Until v1 is trimmed, v2 acts only on clusters handed to it by annotation.
+// Taking the annotation away hands the cluster back, so v2 releases its
+// finalizer; otherwise deleting the cluster would hang.
+func TestReconcileActsOnlyOnClustersManagedByV2(t *testing.T) {
+	t.Parallel()
+
+	const v1Finalizer = "kubernetescluster.vitistack.io/finalizer"
+	tests := []struct {
+		name           string
+		managedBy      string
+		finalizers     []string
+		deleting       bool
+		wantFinalizers []string
+	}{
+		{name: "unannotated cluster gets no finalizer", finalizers: []string{v1Finalizer}, wantFinalizers: []string{v1Finalizer}},
+		{name: "cluster managed by another operator gets no finalizer", managedBy: "talos-operator", wantFinalizers: nil},
+		{name: "unannotated cluster loses our finalizer", finalizers: []string{v1Finalizer, finalizerName}, wantFinalizers: []string{v1Finalizer}},
+		{name: "unannotated deleting cluster loses our finalizer", finalizers: []string{v1Finalizer, finalizerName}, deleting: true, wantFinalizers: []string{v1Finalizer}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cluster := testCluster()
+			cluster.Annotations = nil
+			if tt.managedBy != "" {
+				cluster.Annotations = map[string]string{vitistackv1alpha1.ManagedByAnnotation: tt.managedBy}
+			}
+			cluster.Finalizers = tt.finalizers
+			if tt.deleting {
+				cluster.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
+			}
+			cluster.Spec.Cluster.OSVersion = testTalosVersion
+			c := fake.NewClientBuilder().
+				WithScheme(testScheme(t)).
+				WithObjects(append(controlPlanes(), cluster)...).
+				WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
+				Build()
+			talos := &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, oldTalosVersion),
+				cp2IP: running(cp2Node, oldTalosVersion),
+			}}
+			r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}}
+
+			res, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res != (ctrl.Result{}) {
+				t.Errorf("result = %+v, want none", res)
+			}
+			if len(talos.upgraded) != 0 {
+				t.Errorf("upgraded = %v, want none", talos.upgraded)
+			}
+			var got vitistackv1alpha1.KubernetesCluster
+			if err := c.Get(testCtx(t), client.ObjectKeyFromObject(cluster), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got.Finalizers, tt.wantFinalizers) {
+				t.Errorf("finalizers = %v, want %v", got.Finalizers, tt.wantFinalizers)
+			}
+		})
 	}
 }
 
