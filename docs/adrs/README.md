@@ -29,3 +29,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0014](0014-worker-replace-flow.md) | Replace one worker at a time, after the control planes |
 | [0015](0015-worker-node-config.md) | New workers get v1's per-node config, endpoint from worker.yaml |
 | [0016](0016-v2-acts-only-on-annotated-clusters.md) | v2 acts only on annotated clusters; others lose its finalizer |
+| [0017](0017-worker-replacement-never-below-n.md) | Never fewer workers than before; a deleting old worker ends its replacement |

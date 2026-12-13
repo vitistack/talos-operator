@@ -191,18 +191,27 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			wantReplaces: "wrk-b-old",
 		},
 		{
-			name:    "workers in pools missing from the spec come last",
+			name:    "worker in a pool missing from the spec blocks",
 			cluster: managedCluster("a"),
 			talos: convergedTalos(map[string]NodeInfo{
-				wrk0IP: running("wrk-gone", oldTalosVersion),
-				wrk1IP: running("wrk-a", oldTalosVersion),
+				wrk0IP: running("wrk-a", oldTalosVersion),
+				wrk1IP: running("wrk-gone", testTalosVersion),
 			}),
-			workers:      []client.Object{worker("wrk-gone", "gone", wrk0IP, 0), worker("wrk-a", "a", wrk1IP, 1)},
-			wantResult:   ctrl.Result{RequeueAfter: requeueUpgradeWait},
-			wantStatus:   metav1.ConditionTrue,
-			wantReason:   reasonReplacingWorker,
-			wantMachine:  "wrk-a",
-			wantReplaces: "wrk-a",
+			workers:     []client.Object{worker("wrk-a", "a", wrk0IP, 0), worker("wrk-gone", "gone", wrk1IP, 1)},
+			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  reasonUnlistedNodePool,
+			wantMachine: "wrk-gone",
+		},
+		{
+			name:        "worker without a node pool blocks",
+			cluster:     managedCluster("a"),
+			talos:       convergedTalos(map[string]NodeInfo{wrk0IP: running("wrk-none", testTalosVersion)}),
+			workers:     []client.Object{worker("wrk-none", "", wrk0IP, 0)},
+			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  reasonUnlistedNodePool,
+			wantMachine: "wrk-none",
 		},
 		{
 			name:    "worker being deleted is not scanned",
@@ -245,14 +254,27 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			wantMachine: "FailedScheduling",
 		},
 		{
-			name:        "replaced worker being deleted waits until it is gone",
+			// A hanging deletion is left to the provider or a human.
+			name:    "replaced worker being deleted ends the replacement",
+			cluster: managedCluster("a"),
+			talos:   convergedTalos(map[string]NodeInfo{wrk1IP: running(testSurge, testTalosVersion)}),
+			workers: []client.Object{markDeleting(worker("wrk-0", "a", wrk0IP, 0)), func() *vitistackv1alpha1.Machine {
+				m := surge("wrk-0")
+				m.Status.PublicIPAddresses = []string{wrk1IP}
+				return m
+			}()},
+			wantStatus: metav1.ConditionFalse,
+			wantReason: reasonUpgradeCompleted,
+		},
+		{
+			name:        "replaced worker deleted before its surge node is up waits for the surge node",
 			cluster:     managedCluster("a"),
 			talos:       outdatedWrk0(),
 			workers:     []client.Object{markDeleting(worker("wrk-0", "a", wrk0IP, 0)), surge("wrk-0")},
 			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantStatus:  metav1.ConditionTrue,
-			wantReason:  reasonDeletingMachine,
-			wantMachine: "wrk-0",
+			wantReason:  reasonWaitingForNodes,
+			wantMachine: testSurge,
 		},
 		{
 			name:        "surge machine being deleted waits until it is gone",
@@ -510,5 +532,32 @@ func TestSurgeMachineClonesOnlyTheAllowlist(t *testing.T) {
 	got.Spec.Tags["team"] = "changed"
 	if old.Spec.Disks[0].Name != disk || old.Spec.Tags["team"] != "x" {
 		t.Error("surge machine shares disks or tags with the old machine")
+	}
+}
+
+func TestDroppedSizing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		spec vitistackv1alpha1.MachineSpec
+		want []string
+	}{
+		{name: "machine class only drops nothing", spec: vitistackv1alpha1.MachineSpec{MachineClass: "small"}},
+		{
+			name: "every sizing field is named",
+			spec: vitistackv1alpha1.MachineSpec{MachineType: "t", CPU: vitistackv1alpha1.MachineCPU{Sockets: 1}, Memory: 1},
+			want: []string{"machineType", "cpu", "memory"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := droppedSizing(&vitistackv1alpha1.Machine{Spec: tt.spec})
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("dropped = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

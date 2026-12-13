@@ -1,6 +1,6 @@
 # 0014: Replace one worker at a time, after the control planes
 
-Accepted, 2026-12.
+Superseded by 0017.
 
 **Context:** Version skew policy wants control planes first. Surge capacity
 isn't guaranteed; PDB-blocked drains are never forced

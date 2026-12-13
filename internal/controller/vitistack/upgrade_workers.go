@@ -21,6 +21,7 @@ const (
 	reasonReplacingWorker     = "ReplacingWorker"
 	reasonWaitingForSurgeNode = "WaitingForSurgeNode"
 	reasonDeletingMachine     = "DeletingMachine"
+	reasonUnlistedNodePool    = "UnlistedNodePool"
 )
 
 // Machine annotations the surge Machine sets or clones (ADR 0013).
@@ -60,8 +61,6 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 	// Finish the replacement in flight before looking for the next one.
 	if surge, old := replacement(machines.Items); surge != nil {
 		switch {
-		case !old.DeletionTimestamp.IsZero():
-			statusPatch.SetCondition(upgradingCondition(reasonDeletingMachine, "Waiting for worker machine "+old.Name+" to be deleted"))
 		case !surge.DeletionTimestamp.IsZero():
 			statusPatch.SetCondition(upgradingCondition(reasonDeletingMachine, "Waiting for worker machine "+surge.Name+" to be deleted"))
 		case surge.Status.Phase == vitistackv1alpha1.MachinePhaseFailed:
@@ -80,6 +79,17 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 	workers := slices.DeleteFunc(machines.Items, func(m vitistackv1alpha1.Machine) bool {
 		return !m.DeletionTimestamp.IsZero()
 	})
+
+	// Removing a pool is scaling, which v1 still owns; replacing its workers
+	// would keep the pool alive.
+	pools := kubernetesCluster.Spec.Topology.Workers.NodePools
+	for _, m := range workers {
+		pool := m.Annotations[vitistackv1alpha1.NodePoolAnnotation]
+		if !slices.ContainsFunc(pools, func(p vitistackv1alpha1.KubernetesClusterNodePool) bool { return p.Name == pool }) {
+			statusPatch.SetCondition(upgradingCondition(reasonUnlistedNodePool, "Worker machine "+m.Name+" is in node pool \""+pool+"\", which the spec does not list"))
+			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+		}
+	}
 
 	var outdated *vitistackv1alpha1.Machine
 	for i := range workers {
@@ -123,13 +133,16 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 		}
 	}
 	log.Info("Created Machine", "machine", name, "replaces", outdated.Name)
+	if dropped := droppedSizing(outdated); len(dropped) > 0 {
+		log.Warn("Created Machine without the sizing of the Machine it replaces", "machine", name, "replaces", outdated.Name, "machineClass", outdated.Spec.MachineClass, "dropped", dropped)
+	}
 	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running Talos "+talosVersion))
 	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }
 
 // replacement returns the first surge Machine whose replaced worker still
-// exists, and that worker (ADR 0013). It returns nils when no replacement is
-// in flight.
+// exists and is not being deleted, and that worker (ADR 0017). It returns nils
+// when no replacement is in flight.
 func replacement(machines []vitistackv1alpha1.Machine) (surge, old *vitistackv1alpha1.Machine) {
 	for i := range machines {
 		name, ok := machines[i].Annotations[replacesAnnotation]
@@ -137,7 +150,7 @@ func replacement(machines []vitistackv1alpha1.Machine) (surge, old *vitistackv1a
 			continue
 		}
 		j := slices.IndexFunc(machines, func(m vitistackv1alpha1.Machine) bool { return m.Name == name })
-		if j >= 0 {
+		if j >= 0 && machines[j].DeletionTimestamp.IsZero() {
 			return &machines[i], &machines[j]
 		}
 	}
@@ -232,4 +245,20 @@ func sortWorkers(workers []vitistackv1alpha1.Machine, pools []vitistackv1alpha1.
 			strings.Compare(a.Name, b.Name),
 		)
 	})
+}
+
+// droppedSizing names the sizing fields set on old that surgeMachine does not
+// copy; the surge Machine is sized by its MachineClass alone (ADR 0017).
+func droppedSizing(old *vitistackv1alpha1.Machine) []string {
+	var dropped []string
+	if old.Spec.MachineType != "" {
+		dropped = append(dropped, "machineType")
+	}
+	if old.Spec.CPU != (vitistackv1alpha1.MachineCPU{}) {
+		dropped = append(dropped, "cpu")
+	}
+	if old.Spec.Memory != 0 {
+		dropped = append(dropped, "memory")
+	}
+	return dropped
 }

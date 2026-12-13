@@ -69,7 +69,7 @@ cmd_apply() {
 	read -ra cps <<<"$CP_IPS"
 	read -ra wrks <<<"${WORKER_IPS:-}"
 	if ((${#wrks[@]} > 0)); then
-		pools="[{name: $POOL, replicas: ${#wrks[@]}, version: \"$K8S\", provider: talos, machineClass: local, autoscaling: {scalingRules: []}, metadata: {labels: {}, annotations: {}}, taint: [], storage: []}]"
+		pools="[{name: $POOL, replicas: ${#wrks[@]}, version: \"$K8S\", provider: talos, machineClass: local, autoscaling: {enabled: false, minReplicas: ${#wrks[@]}, maxReplicas: ${#wrks[@]}, scalingRules: []}, metadata: {labels: {}, annotations: {}}, taint: [], storage: []}]"
 	fi
 
 	k apply -f - <<EOF

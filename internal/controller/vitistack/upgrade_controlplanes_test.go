@@ -131,12 +131,11 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "all nodes at desired version completes",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP:  running(cp0Node, testTalosVersion),
-				cp1IP:  running(cp1Node, testTalosVersion),
-				cp2IP:  running(cp2Node, testTalosVersion),
-				wrk0IP: running("worker-0", testTalosVersion),
+				cp0IP: running(cp0Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTalosVersion),
+				cp2IP: running(cp2Node, testTalosVersion),
 			}},
-			objs:          controlPlanes(),
+			objs:          controlPlanes()[:4],
 			wantResult:    ctrl.Result{},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonUpgradeCompleted,

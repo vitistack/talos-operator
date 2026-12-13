@@ -40,7 +40,7 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 ## Worker replacement
 
 - [x] Act only on clusters annotated `vitistack.io/managed-by: talos-operator-v2` and release the finalizer on all others (ADR 0016).
-- [x] Find the oldest outdated worker after all control planes have converged (ADR 0014).
+- [x] Find the oldest outdated worker after all control planes have converged (ADR 0017).
 - [x] Create one surge Machine cloned from an allowlist with a `replaces` annotation (ADR 0013).
 - [x] Wait on an in-flight replacement and report a failed or deleting surge in the condition.
 - [ ] Wait for the surge Machine's IP, NetworkConfiguration, and maintenance mode.
@@ -86,11 +86,11 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 - [ ] Record the errors from a node that is powered off or rebooting.
 - [ ] Record the full stage sequence of a real upgrade.
 
-## Assumptions to confirm
+## Assumptions confirmed
 
-- [ ] Deleting workers are skipped when looking for outdated ones.
-- [ ] Every worker must be running and ready before one is replaced.
-- [ ] Node pools missing from the spec are replaced last.
-- [ ] A deleting surge Machine blocks the next replacement.
-- [ ] The allowlist drops machine sizing fields.
-- [ ] The machine provider creates the NetworkConfiguration for a surge Machine.
+- [x] Workers being deleted are skipped, and a deleting old worker ends its replacement (ADR 0017).
+- [x] Every worker must be running and ready before one is replaced.
+- [x] A worker in a node pool the spec does not list blocks with `UnlistedNodePool` (ADR 0017).
+- [x] A deleting surge Machine blocks until it is gone, then a new surge is created.
+- [x] The surge Machine drops machine sizing fields and v2 logs a warning (ADR 0017).
+- [x] The machine provider (kubevirt-operator) creates the NetworkConfiguration for a surge Machine.
