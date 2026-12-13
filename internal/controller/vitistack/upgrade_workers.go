@@ -43,6 +43,8 @@ const maxMachineName = 32
 // be running and ready before one is replaced; an unreachable worker blocks.
 // It reports done when every worker runs talosVersion.
 func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig []byte, talosVersion string) (bool, ctrl.Result, error) {
+	log := logr.FromContextAsSlogLogger(ctx)
+
 	var machines vitistackv1alpha1.MachineList
 	if err := r.List(ctx, &machines, client.InNamespace(kubernetesCluster.Namespace), client.MatchingLabels{
 		vitistackv1alpha1.ClusterIdAnnotation: kubernetesCluster.Spec.Cluster.ClusterId,
@@ -120,7 +122,7 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			Err:     fmt.Errorf("creating surge machine %s for %s: %w", name, outdated.Name, err),
 		}
 	}
-	logr.FromContextAsSlogLogger(ctx).Info("Created Machine", "machine", name, "replaces", outdated.Name)
+	log.Info("Created Machine", "machine", name, "replaces", outdated.Name)
 	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running Talos "+talosVersion))
 	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }

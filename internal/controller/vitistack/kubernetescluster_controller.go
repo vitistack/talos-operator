@@ -169,7 +169,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 // handleUpgrades rolls the cluster to talosVersion: control planes in place
 // first, then workers.
 func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
-	logger := logr.FromContextAsSlogLogger(ctx)
+	log := logr.FromContextAsSlogLogger(ctx)
 	// get talosconfig from secret for communication with the talos cluster (upgrade, etc)
 	// get kubeconfig from secret for communication with the k8s cluster (cordon/drain/uncordon)
 	// TODO: change to clusterid-credentials when phasing out v1
@@ -202,7 +202,6 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 	}
 
 	// upgrade control planes in place
-	logger.Debug("upgrading control planes in-place")
 	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, talosVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
@@ -211,7 +210,6 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 		return res, nil
 	}
 
-	logger.Debug("upgrading worker nodes with surge-and-replace")
 	done, res, err = r.upgradeWorkers(ctx, kubernetesCluster, statusPatch, talosconfig, talosVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
@@ -220,6 +218,7 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 		return res, nil
 	}
 
+	log.Debug("finished upgrading cluster", "talosVersion", talosVersion)
 	statusPatch.SetCondition(&metav1.Condition{
 		Type:    conditionTalosUpgrading,
 		Status:  metav1.ConditionFalse,
