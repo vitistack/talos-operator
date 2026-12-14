@@ -64,10 +64,10 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 	var pending, upgraded []controlPlaneNode
 	var installed, rebooted *controlPlaneNode
 	for i := range machines.Items {
-		m := &machines.Items[i]
-		ip := machineIP(m)
+		machine := &machines.Items[i]
+		ip := machineIP(machine)
 		if ip == "" {
-			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machine "+m.Name+" to get an IP address"))
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machine "+machine.Name+" to get an IP address"))
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 
@@ -75,43 +75,43 @@ func (r *KubernetesClusterReconciler) upgradeControlPlanes(ctx context.Context, 
 		if err != nil {
 			return false, ctrl.Result{}, &stepError{
 				Reason:  reasonNodeUnreachable,
-				Message: "Could not read the state of control plane node " + m.Name,
-				Err:     fmt.Errorf("reading talos node %s: %w", m.Name, err),
+				Message: "Could not read the state of control plane node " + machine.Name,
+				Err:     fmt.Errorf("reading talos node %s: %w", machine.Name, err),
 			}
 		}
 		// status.upgrade records an install that has not booted yet. A node
 		// keeps reporting the old version as running and ready for a few
 		// seconds after Reboot returns; only its boot ID tells.
 		recorded, booted := false, false
-		if u := kubernetesCluster.Status.Upgrade; u != nil && u.Machine == m.Name {
+		if upg := kubernetesCluster.Status.Upgrade; upg != nil && upg.Machine == machine.Name {
 			switch {
-			case info.BootID == u.BootID && info.State != NodeStateRunning:
-				statusPatch.SetCondition(upgradingCondition(reasonRebootingNode, "Waiting for control plane node "+m.Name+" to reboot"))
+			case info.BootID == upg.BootID && info.State != NodeStateRunning:
+				statusPatch.SetCondition(upgradingCondition(reasonRebootingNode, "Waiting for control plane node "+machine.Name+" to reboot"))
 				return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
-			case info.BootID == u.BootID:
+			case info.BootID == upg.BootID:
 				// Installed but maybe not rebooted yet. Another target version
 				// is installed over by treating the node as pending.
-				recorded = u.TalosVersion == talosVersion
+				recorded = upg.TalosVersion == talosVersion
 			case info.State == NodeStateRunning:
-				if u.TalosVersion == talosVersion && info.TalosVersion != talosVersion {
+				if upg.TalosVersion == talosVersion && info.TalosVersion != talosVersion {
 					return false, ctrl.Result{}, &RejectedError{
-						Message: "Control plane node " + m.Name + " booted Talos " + info.TalosVersion + " instead of " + talosVersion + "; Talos rolled back the upgrade",
+						Message: "Control plane node " + machine.Name + " booted Talos " + info.TalosVersion + " instead of " + talosVersion + "; Talos rolled back the upgrade",
 					}
 				}
 				// Talos drops its fallback boot entry only once the node is
 				// running and ready; until then it may still roll back.
 				booted = info.Ready
-				if booted && info.TalosVersion != u.TalosVersion {
-					log.Warn("Talos rolled back the upgrade of control plane node", "machine", m.Name, "installed", u.TalosVersion, "running", info.TalosVersion, "target", talosVersion)
+				if booted && info.TalosVersion != upg.TalosVersion {
+					log.Warn("Talos rolled back the upgrade of control plane node", "machine", machine.Name, "installed", upg.TalosVersion, "running", info.TalosVersion, "target", talosVersion)
 				}
 			}
 		}
 		if info.State != NodeStateRunning || !info.Ready {
-			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane node "+m.Name+" to be running and ready"))
+			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane node "+machine.Name+" to be running and ready"))
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 
-		n := controlPlaneNode{name: m.Name, ip: ip, nodeName: info.NodeName, bootID: info.BootID}
+		n := controlPlaneNode{name: machine.Name, ip: ip, nodeName: info.NodeName, bootID: info.BootID}
 		switch {
 		case recorded:
 			installed = &n
