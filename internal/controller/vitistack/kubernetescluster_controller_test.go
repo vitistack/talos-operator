@@ -18,6 +18,8 @@ package vitistack
 
 import (
 	"bytes"
+	"slices"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -142,7 +144,121 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(machines.Items).To(HaveLen(4))
 		Expect(talos.upgraded).To(BeEmpty())
 	})
+
+	It("rolls the control planes one at a time and owns status.upgrade only while a node upgrades", func() {
+		ns := &corev1.Namespace{GenerateName: testNamespacePrefix}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			Name: testClusterID, Namespace: ns.Name,
+			Data: map[string][]byte{talosconfigKey: []byte("talosconfig"), kubeconfigKey: []byte("kubeconfig")},
+		})).To(Succeed())
+
+		cluster := envtestCluster(ns.Name)
+		cluster.Spec.Topology.ControlPlane.Replicas = 3
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+
+		nodeNames := map[string]string{cp0IP: cp0Node, cp1IP: cp1Node, cp2IP: cp2Node}
+		for _, m := range []*vitistackv1alpha1.Machine{
+			machine(cp2, controlPlaneRole, cp2IP),
+			machine(cp0, controlPlaneRole, cp0IP),
+			machine(cp1, controlPlaneRole, cp1IP),
+		} {
+			m.Namespace = ns.Name
+			m.Spec.Provider = vitistackv1alpha1.MachineProviderTypeKubevirt
+			status := m.Status
+			Expect(k8sClient.Create(ctx, m)).To(Succeed())
+			m.Status = status
+			Expect(k8sClient.Status().Update(ctx, m)).To(Succeed())
+		}
+
+		talos := &fakeTalos{nodes: map[string]NodeInfo{}}
+		for ip, name := range nodeNames {
+			talos.nodes[ip] = running(name, oldTalosVersion)
+		}
+		workload := &fakeWorkload{cordoned: map[string]bool{}}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, Workload: workload}
+
+		// pass is what one Reconcile left behind.
+		type pass struct {
+			reason   string
+			upgrade  string
+			cordoned string
+		}
+		var passes []pass
+		for range 20 {
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+			Expect(err).NotTo(HaveOccurred())
+
+			// Play the nodes: a drained node stays cordoned until uncordoned,
+			// and a rebooted node comes back on a new boot running what was
+			// installed.
+			for _, n := range workload.drained {
+				if !slices.Contains(workload.uncordoned, n) {
+					workload.cordoned[n] = true
+				}
+			}
+			for _, ip := range talos.rebooted {
+				if talos.nodes[ip].BootID == bootID(nodeNames[ip]) {
+					n := running(nodeNames[ip], testTalosVersion)
+					n.BootID += "-new"
+					talos.nodes[ip] = n
+				}
+			}
+
+			var got vitistackv1alpha1.KubernetesCluster
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &got)).To(Succeed())
+			Expect(got.Status.Conditions).To(HaveLen(1))
+			p := pass{reason: got.Status.Conditions[0].Reason}
+			if u := got.Status.Upgrade; u != nil {
+				p.upgrade = u.Machine
+				Expect(u.TalosVersion).To(Equal(testTalosVersion))
+			}
+			Expect(ownsStatusUpgrade(&got)).To(Equal(p.upgrade != ""), "field manager owns status.upgrade")
+			for n, cordoned := range workload.cordoned {
+				if cordoned {
+					Expect(p.cordoned).To(BeEmpty(), "more than one node cordoned")
+					p.cordoned = n
+				}
+			}
+			passes = append(passes, p)
+
+			if p.reason == reasonUpgradeCompleted {
+				Expect(res).To(Equal(ctrl.Result{}))
+				break
+			}
+			Expect(res).To(Equal(ctrl.Result{RequeueAfter: requeueUpgradeWait}))
+		}
+
+		Expect(passes).To(Equal([]pass{
+			{reasonUpgradingControlPlane, cp0, cp0Node},
+			{reasonRebootingNode, cp0, cp0Node},
+			{reasonUpgradingControlPlane, "", ""},
+			{reasonUpgradingControlPlane, cp1, cp1Node},
+			{reasonRebootingNode, cp1, cp1Node},
+			{reasonUpgradingControlPlane, "", ""},
+			{reasonUpgradingControlPlane, cp2, cp2Node},
+			{reasonRebootingNode, cp2, cp2Node},
+			{reasonUpgradingControlPlane, "", ""},
+			{reasonUpgradeCompleted, "", ""},
+		}))
+		Expect(talos.upgraded).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
+		Expect(talos.forfeited).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
+		Expect(talos.rebooted).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
+		Expect(workload.uncordoned).To(Equal([]string{cp0Node, cp1Node, cp2Node}))
+	})
 })
+
+// ownsStatusUpgrade reports whether the reconciler's field manager owns
+// status.upgrade, which it must to be able to drop the field again.
+func ownsStatusUpgrade(cluster *vitistackv1alpha1.KubernetesCluster) bool {
+	for _, f := range cluster.ManagedFields {
+		if f.Manager == string(StatusFieldOwner) && f.Subresource == "status" && f.FieldsV1 != nil &&
+			strings.Contains(f.FieldsV1.GetRawString(), `"f:upgrade"`) {
+			return true
+		}
+	}
+	return false
+}
 
 // envtestCluster returns a KubernetesCluster that passes CRD validation, with
 // our finalizer, one control plane, and no worker pools.

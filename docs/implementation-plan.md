@@ -35,7 +35,7 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 - [x] Treat a rollback to the old version as a fatal error and leave the node cordoned.
 - [x] Block drain and reboot until every control plane sees a healthy etcd cluster (ADR 0010).
 - [x] Verify a full control-plane upgrade live on the rig.
-- [ ] Add an envtest spec for the rolling upgrade, including `status.upgrade` field ownership.
+- [x] Add an envtest spec for the rolling upgrade, including `status.upgrade` field ownership.
 
 ## Worker replacement
 

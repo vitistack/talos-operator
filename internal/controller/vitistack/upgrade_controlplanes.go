@@ -220,7 +220,7 @@ func (r *KubernetesClusterReconciler) upgradeControlPlane(ctx context.Context, s
 	}
 
 	// TODO: is this really blocking?
-	log.Debug("upgrading control plane in-place", "name", target.name, "nodename", target.nodeName, "ip", target.ip)
+	log.Debug("Upgrading control plane in-place", "name", target.name, "nodename", target.nodeName, "ip", target.ip)
 	if err := r.Talos.Upgrade(ctx, talosconfig, target.ip, talosVersion); err != nil {
 		return ctrl.Result{}, &stepError{
 			Reason:  reasonNodeUnreachable,
