@@ -56,7 +56,6 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			Err:     fmt.Errorf("listing worker machines: %w", err),
 		}
 	}
-	sortWorkers(machines.Items, kubernetesCluster.Spec.Topology.Workers.NodePools)
 
 	// Finish the replacement in flight before looking for the next one.
 	if surge, old := replacement(machines.Items); surge != nil {
@@ -90,6 +89,7 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 	}
+	sortWorkers(workers, pools)
 
 	var outdated *vitistackv1alpha1.Machine
 	for i := range workers {
@@ -226,24 +226,27 @@ func pick(src map[string]string, keys ...string) map[string]string {
 	return dst
 }
 
-// sortWorkers puts workers in replacement order: pools in spec order, then
-// pools the spec no longer lists, oldest Machine first within a pool.
+// sortWorkers puts workers in replacement order: node pools in spec order,
+// oldest Machine first within a pool. Every worker must be in one of pools.
 func sortWorkers(workers []vitistackv1alpha1.Machine, pools []vitistackv1alpha1.KubernetesClusterNodePool) {
-	rank := func(m *vitistackv1alpha1.Machine) int {
-		i := slices.IndexFunc(pools, func(p vitistackv1alpha1.KubernetesClusterNodePool) bool {
-			return p.Name == m.Annotations[vitistackv1alpha1.NodePoolAnnotation]
-		})
-		if i < 0 {
-			return len(pools)
-		}
-		return i
+	poolIndex := make(map[string]int, len(pools))
+	for i, p := range pools {
+		poolIndex[p.Name] = i
 	}
 	slices.SortFunc(workers, func(a, b vitistackv1alpha1.Machine) int {
-		return cmp.Or(
-			cmp.Compare(rank(&a), rank(&b)),
-			a.CreationTimestamp.Compare(b.CreationTimestamp.Time),
-			strings.Compare(a.Name, b.Name),
-		)
+		// first, order by nodepool
+		poolA := poolIndex[a.Annotations[vitistackv1alpha1.NodePoolAnnotation]]
+		poolB := poolIndex[b.Annotations[vitistackv1alpha1.NodePoolAnnotation]]
+		if poolA != poolB {
+			return cmp.Compare(poolA, poolB)
+		}
+		// if same nodepool, order by created timestamp
+		if c := a.CreationTimestamp.Compare(b.CreationTimestamp.Time); c != 0 {
+			return c
+		}
+		// if same nodepool and same creation time (granularity is 1 sec), order by name,
+		// so we get the same order every time.
+		return strings.Compare(a.Name, b.Name)
 	})
 }
 
