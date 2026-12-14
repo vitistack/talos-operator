@@ -130,7 +130,9 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			Err:     fmt.Errorf("naming surge machine for %s: %w", outdated.Name, err),
 		}
 	}
-	if err := r.Create(ctx, surgeMachine(kubernetesCluster, outdated, name)); err != nil {
+
+	sm := surgeMachine(kubernetesCluster, outdated, name)
+	if err := r.Create(ctx, sm); err != nil {
 		return false, ctrl.Result{}, &stepError{
 			Message: "Could not create the machine that replaces worker machine " + outdated.Name,
 			Err:     fmt.Errorf("creating surge machine %s for %s: %w", name, outdated.Name, err),
