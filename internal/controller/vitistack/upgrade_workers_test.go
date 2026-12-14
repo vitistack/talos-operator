@@ -410,7 +410,7 @@ func TestSurgeName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := surgeName(tt.clusterID, tt.pool, bytes.NewReader(tt.random))
+			got, err := newWorkerNodeName(tt.clusterID, tt.pool, bytes.NewReader(tt.random))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
 			}

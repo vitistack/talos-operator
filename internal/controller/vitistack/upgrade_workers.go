@@ -89,8 +89,10 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
 	}
+
 	sortWorkers(workers, pools)
 
+	// we require the whole node pool to be running and ready before upgrading another node.
 	var outdated *vitistackv1alpha1.Machine
 	for i := range workers {
 		m := &workers[i]
@@ -115,11 +117,13 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			outdated = m
 		}
 	}
+
+	// success, no more workers to upgrade
 	if outdated == nil {
 		return true, ctrl.Result{}, nil
 	}
 
-	name, err := surgeName(kubernetesCluster.Spec.Cluster.ClusterId, outdated.Annotations[vitistackv1alpha1.NodePoolAnnotation], r.Rand)
+	name, err := newWorkerNodeName(kubernetesCluster.Spec.Cluster.ClusterId, outdated.Annotations[vitistackv1alpha1.NodePoolAnnotation], r.Rand)
 	if err != nil {
 		return false, ctrl.Result{}, &stepError{
 			Message: "Could not name the machine that replaces worker machine " + outdated.Name,
@@ -157,9 +161,9 @@ func replacement(machines []vitistackv1alpha1.Machine) (surge, old *vitistackv1a
 	return nil, nil
 }
 
-// surgeName names a surge Machine <clusterID>-<pool>-<4 hex>. It cuts the
+// newWorkerNodeName names a surge Machine <clusterID>-<pool>-<4 hex>. It cuts the
 // front part, never the random suffix, so the name fits maxMachineName.
-func surgeName(clusterID, pool string, random io.Reader) (string, error) {
+func newWorkerNodeName(clusterID, pool string, random io.Reader) (string, error) {
 	var b [2]byte
 	if _, err := io.ReadFull(random, b[:]); err != nil {
 		return "", fmt.Errorf("reading random name suffix: %w", err)
