@@ -159,6 +159,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
+	// TODO: temporary check
 	talosVersion := kubernetesCluster.Spec.Cluster.OSVersion
 	if talosVersion == "" {
 		return ctrl.Result{}, nil

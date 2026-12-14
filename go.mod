@@ -8,7 +8,7 @@ require (
 	github.com/onsi/ginkgo/v2 v2.33.0
 	github.com/onsi/gomega v1.44.0
 	github.com/siderolabs/talos/pkg/machinery v1.14.7
-	github.com/vitistack/common v1.1.1-0.20261211191544-0283eebecb46
+	github.com/vitistack/common v1.1.1-0.20261214133217-e0daa1309d0e
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 	k8s.io/api v0.37.3
