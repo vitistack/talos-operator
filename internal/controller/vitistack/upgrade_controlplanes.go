@@ -41,10 +41,10 @@ type controlPlaneNode struct {
 func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig, kubeconfig []byte, targetVersion string) (bool, ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 
-	// create a sorted list of control plane machines so we work through them
+	// create a sorted list of control plane cpMachines so we work through them
 	// in the same order every pass
-	var machines vitistackv1alpha1.MachineList
-	if err := r.List(ctx, &machines, client.InNamespace(kubernetesCluster.Namespace), client.MatchingLabels{
+	var cpMachines vitistackv1alpha1.MachineList
+	if err := r.List(ctx, &cpMachines, client.InNamespace(kubernetesCluster.Namespace), client.MatchingLabels{
 		vitistackv1alpha1.ClusterIdAnnotation: kubernetesCluster.Spec.Cluster.ClusterId,
 		vitistackv1alpha1.NodeRoleAnnotation:  controlPlaneRole,
 	}); err != nil {
@@ -53,11 +53,11 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 			Err:     fmt.Errorf("listing control plane machines: %w", err),
 		}
 	}
-	if len(machines.Items) == 0 {
+	if len(cpMachines.Items) == 0 {
 		statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machines"))
 		return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 	}
-	slices.SortFunc(machines.Items, func(a, b vitistackv1alpha1.Machine) int {
+	slices.SortFunc(cpMachines.Items, func(a, b vitistackv1alpha1.Machine) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 
@@ -66,8 +66,8 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 	// i.e. check if the nodes are on the target version (yet/already)
 	var pending, onTargetVersion []controlPlaneNode
 	var installed, rebooted *controlPlaneNode
-	for i := range machines.Items {
-		machine := &machines.Items[i]
+	for i := range cpMachines.Items {
+		machine := &cpMachines.Items[i]
 		ip := machineIP(machine)
 		if ip == "" {
 			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for control plane machine "+machine.Name+" to get an IP address"))
