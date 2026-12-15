@@ -14,6 +14,7 @@ import (
 )
 
 // bootIDPath is read instead of the BootID resource, which only exists from Talos 1.14.
+// TODO: when all clusters are on 1.14+ we can use the BootID resource instead of looking up bootID manually
 const bootIDPath = "/proc/sys/kernel/random/boot_id"
 
 // Node implements vitistack.TalosUpgrader.

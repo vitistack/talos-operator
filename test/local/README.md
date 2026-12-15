@@ -140,7 +140,7 @@ the command, the output, the gRPC code, and timings, then copy the results into
 
 2. **Legacy path for comparison:** `talosctl -n "$NODE" upgrade --legacy --image ...
    --wait=false`. How long until `machinestatus` leaves `running` after the RPC
-   returns? This is the window behind `TestHandleUpgradesNeverUpgradesTwoNodes`.
+   returns? This is the window behind `TestEnsureOSVersionNeverUpgradesTwoNodes`.
 3. **Double upgrade.** Start an upgrade and, while it runs, call it again on the
    same node from a second terminal (with both paths). Which code and message?
    Then upgrade two different control planes at the same time with `--legacy`:

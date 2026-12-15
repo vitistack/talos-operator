@@ -39,11 +39,11 @@ const (
 // a NetworkConfiguration name.
 const maxMachineName = 32
 
-// upgradeWorkers replaces the workers that do not run talosVersion, one at a
+// ensureWorkerOSVersion replaces the workers that do not run targetVersion, one at a
 // time: pools in spec order, oldest Machine first (ADR 0014). Every worker must
 // be running and ready before one is replaced; an unreachable worker blocks.
-// It reports done when every worker runs talosVersion.
-func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig []byte, talosVersion string) (bool, ctrl.Result, error) {
+// It reports done when every worker runs targetVersion.
+func (r *KubernetesClusterReconciler) ensureWorkerOSVersion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosconfig []byte, targetVersion string) (bool, ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 
 	var machines vitistackv1alpha1.MachineList
@@ -113,7 +113,7 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for worker node "+m.Name+" to be running and ready"))
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
-		if outdated == nil && info.TalosVersion != talosVersion {
+		if outdated == nil && info.TalosVersion != targetVersion {
 			outdated = m
 		}
 	}
@@ -142,7 +142,7 @@ func (r *KubernetesClusterReconciler) upgradeWorkers(ctx context.Context, kubern
 	if dropped := droppedSizing(outdated); len(dropped) > 0 {
 		log.Warn("Created Machine without the sizing of the Machine it replaces", "machine", name, "replaces", outdated.Name, "machineClass", outdated.Spec.MachineClass, "dropped", dropped)
 	}
-	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running Talos "+talosVersion))
+	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running Talos "+targetVersion))
 	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }
 

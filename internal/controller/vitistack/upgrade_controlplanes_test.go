@@ -20,7 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-func TestHandleUpgrades(t *testing.T) {
+func TestEnsureOSVersion(t *testing.T) {
 	t.Parallel()
 
 	errBoom := errors.New("boom")
@@ -107,7 +107,7 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "control plane not ready waits",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
 				cp1IP: {State: NodeStateRebooting, TalosVersion: oldTalosVersion},
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
@@ -119,7 +119,7 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "control plane running but not ready waits",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: {State: NodeStateRunning, TalosVersion: testTalosVersion},
+				cp0IP: {State: NodeStateRunning, TalosVersion: testTargetVersion},
 				cp1IP: running(cp1Node, oldTalosVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
@@ -131,9 +131,9 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "all nodes at desired version completes",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			objs:          controlPlanes()[:4],
 			wantResult:    ctrl.Result{},
@@ -143,8 +143,8 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "single pending control plane is installed and recorded",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
@@ -153,7 +153,7 @@ func TestHandleUpgrades(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp2Node},
 			wantUpgraded:  []string{cp2IP},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp2, BootID: bootID(cp2Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp2, BootID: bootID(cp2Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "first pending control plane by name is installed and recorded",
@@ -170,7 +170,7 @@ func TestHandleUpgrades(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "installed control plane is rebooted",
@@ -180,13 +180,13 @@ func TestHandleUpgrades(t *testing.T) {
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonRebootingNode,
 			wantForfeited: []string{cp0IP},
 			wantRebooted:  []string{cp0IP},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "installed control plane waits while the other control planes are not ready",
@@ -196,11 +196,11 @@ func TestHandleUpgrades(t *testing.T) {
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonWaitingForNodes,
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "installed for another target version is installed again",
@@ -216,7 +216,7 @@ func TestHandleUpgrades(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "rebooting control plane on its old boot waits",
@@ -226,22 +226,22 @@ func TestHandleUpgrades(t *testing.T) {
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonRebootingNode,
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "rebooted control plane on the new version is uncordoned and its record cleared",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
 				cp1IP: running(cp1Node, oldTalosVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
 			objs:           controlPlanes(),
-			upgrade:        &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:        &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:  conditionTalosUpgrading,
 			wantReason:     reasonUpgradingControlPlane,
@@ -250,16 +250,16 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "rebooted control plane on the new version keeps the record until ready",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: {State: NodeStateRunning, NodeName: cp0Node, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+				cp0IP: {State: NodeStateRunning, NodeName: cp0Node, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 				cp1IP: running(cp1Node, oldTalosVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonWaitingForNodes,
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 		},
 		{
 			name: "rebooted control plane back on the old version is fatal",
@@ -269,11 +269,11 @@ func TestHandleUpgrades(t *testing.T) {
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 		},
 		{
 			name: "rebooted control plane still booting waits",
@@ -283,18 +283,18 @@ func TestHandleUpgrades(t *testing.T) {
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonWaitingForNodes,
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 		},
 		{
 			name: "rebooted control plane with a record for another target version is uncordoned before it is installed again",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
 			objs:           controlPlanes(),
@@ -411,8 +411,8 @@ func TestHandleUpgrades(t *testing.T) {
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonWaitingForEtcd,
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "etcd unreachable requeues after its delay",
@@ -456,7 +456,7 @@ func TestHandleUpgrades(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp0Node},
 			wantUpgraded:  []string{cp0IP},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name:          "node unreachable requeues after its delay",
@@ -486,8 +486,8 @@ func TestHandleUpgrades(t *testing.T) {
 			name: "kubeconfig missing from secret is an error",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			objs: []client.Object{&corev1.Secret{
 				Name: testClusterID, Namespace: testNamespace,
@@ -501,8 +501,8 @@ func TestHandleUpgrades(t *testing.T) {
 			name: "drain with pods left waits before upgrading",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{podsLeft: true},
 			objs:          controlPlanes(),
@@ -515,8 +515,8 @@ func TestHandleUpgrades(t *testing.T) {
 			name: "drain unreachable requeues after its delay",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{drainErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
 			objs:          controlPlanes(),
@@ -529,8 +529,8 @@ func TestHandleUpgrades(t *testing.T) {
 			name: "drain rejected is fatal",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{drainErr: &RejectedError{Message: "Node cp-0 does not exist"}},
 			objs:          controlPlanes(),
@@ -543,8 +543,8 @@ func TestHandleUpgrades(t *testing.T) {
 			name: "drain error is returned",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{drainErr: errBoom},
 			objs:          controlPlanes(),
@@ -558,14 +558,14 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				forfeitErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
 			},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonNodeUnreachable,
@@ -576,14 +576,14 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				forfeitErr: &RejectedError{Message: "etcd is not configured"},
 			},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
@@ -594,14 +594,14 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				forfeitErr: errBoom,
 			},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
@@ -612,14 +612,14 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				rebootErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
 			},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonNodeUnreachable,
@@ -631,14 +631,14 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				rebootErr: &RejectedError{Message: "Reboot is not supported"},
 			},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
@@ -650,14 +650,14 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				rebootErr: errBoom,
 			},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: bootID(cp0Node), TalosVersion: testTargetVersion},
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonTransientError,
@@ -667,12 +667,12 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "rebooted control plane someone else cordoned stays cordoned and its record is cleared",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
 				cp1IP: running(cp1Node, oldTalosVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
 			objs:          controlPlanes(),
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionTalosUpgrading,
 			wantReason:    reasonUpgradingControlPlane,
@@ -680,7 +680,7 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "upgraded control plane without a record is not uncordoned",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
 				cp1IP: running(cp1Node, oldTalosVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
@@ -691,18 +691,18 @@ func TestHandleUpgrades(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 			wantDrained:   []string{cp1Node},
 			wantUpgraded:  []string{cp1IP},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp1, BootID: bootID(cp1Node), TalosVersion: testTalosVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp1, BootID: bootID(cp1Node), TalosVersion: testTargetVersion},
 		},
 		{
 			name: "last rebooted control plane is uncordoned before completing",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:       &fakeWorkload{cordoned: map[string]bool{cp2Node: true}},
 			objs:           controlPlanes(),
-			upgrade:        &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp2, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:        &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp2, BootID: previousBootID, TalosVersion: testTargetVersion},
 			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition:  conditionTalosUpgrading,
 			wantReason:     reasonUpgradingControlPlane,
@@ -711,13 +711,13 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "uncordon unreachable requeues after its delay",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{uncordonErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionTalosUpgrading,
@@ -726,13 +726,13 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "uncordon rejected is fatal",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{uncordonErr: &RejectedError{Message: "Node cp-0 does not exist"}},
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			objs:          controlPlanes(),
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
@@ -741,13 +741,13 @@ func TestHandleUpgrades(t *testing.T) {
 		{
 			name: "uncordon error is returned",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, testTalosVersion),
-				cp1IP: running(cp1Node, testTalosVersion),
-				cp2IP: running(cp2Node, testTalosVersion),
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
 			}},
 			workload:      &fakeWorkload{uncordonErr: errBoom},
-			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
-			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTalosVersion},
+			upgrade:       &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
+			wantUpgrade:   &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: previousBootID, TalosVersion: testTargetVersion},
 			objs:          controlPlanes(),
 			wantErr:       errBoom,
 			wantCondition: conditionTalosUpgrading,
@@ -758,8 +758,8 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				upgradeErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
 			},
@@ -775,8 +775,8 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				upgradeErr: &RejectedError{Message: "Talos is not installed"},
 			},
@@ -792,8 +792,8 @@ func TestHandleUpgrades(t *testing.T) {
 			talos: &fakeTalos{
 				nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, oldTalosVersion),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				},
 				upgradeErr: errBoom,
 			},
@@ -836,7 +836,7 @@ func TestHandleUpgrades(t *testing.T) {
 					WithMachine(u.Machine).WithBootID(u.BootID).WithTalosVersion(u.TalosVersion))
 			}
 
-			res, err := r.handleUpgrades(testCtx(t), cluster, statusPatch, testTalosVersion)
+			res, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion)
 
 			if tt.wantErr == errAny {
 				if err == nil {
@@ -894,7 +894,7 @@ func (h recordingHandler) WithGroup(string) slog.Handler      { return h }
 // A rollback while the spec still asks for the installed version is fatal and
 // visible in the condition. Once the spec has moved on, the node is upgraded
 // again, so the rollback would go unnoticed without a warning.
-func TestHandleUpgradesWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
+func TestEnsureOSVersionWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -916,8 +916,8 @@ func TestHandleUpgradesWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 				Client: fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(controlPlanes()...).Build(),
 				Talos: &fakeTalos{nodes: map[string]NodeInfo{
 					cp0IP: running(cp0Node, tt.running),
-					cp1IP: running(cp1Node, testTalosVersion),
-					cp2IP: running(cp2Node, testTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
 				}},
 				Workload: &fakeWorkload{},
 			}
@@ -930,7 +930,7 @@ func TestHandleUpgradesWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 			var records []slog.Record
 			ctx := logr.NewContext(t.Context(), logr.FromSlogHandler(recordingHandler{records: &records}))
 
-			if _, err := r.handleUpgrades(ctx, cluster, statusPatch, testTalosVersion); err != nil {
+			if _, err := r.ensureOSVersion(ctx, cluster, statusPatch, testTargetVersion); err != nil {
 				t.Fatal(err)
 			}
 
@@ -946,7 +946,7 @@ func TestHandleUpgradesWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 // installs the new one, so the next pass can still see it Running, Ready, and
 // on the old version. The next pass must pick the same node: the target may not
 // depend on which node leads etcd.
-func TestHandleUpgradeNeverUpgradesTwoNodes(t *testing.T) {
+func TestEnsureOSVersionNeverUpgradesTwoNodes(t *testing.T) {
 	t.Parallel()
 
 	talos := &fakeTalos{
@@ -969,7 +969,7 @@ func TestHandleUpgradeNeverUpgradesTwoNodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.handleUpgrades(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
+		if _, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -986,7 +986,7 @@ func TestHandleUpgradeNeverUpgradesTwoNodes(t *testing.T) {
 // after Reboot returns, the node reports the old version as running and ready
 // for a few seconds, and a pass in that window must not install again. Passes
 // in the window may repeat Reboot; Talos ignores a reboot while one runs.
-func TestHandleUpgradesRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
+func TestEnsureOSVersionRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 	t.Parallel()
 
 	talos := &fakeTalos{nodes: map[string]NodeInfo{
@@ -1019,7 +1019,7 @@ func TestHandleUpgradesRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 			statusPatch.Status().WithUpgrade(vitistackv1alpha1ac.KubernetesClusterUpgradeStatus().
 				WithMachine(u.Machine).WithBootID(u.BootID).WithTalosVersion(u.TalosVersion))
 		}
-		if _, err := r.handleUpgrades(testCtx(t), &got, statusPatch, testTalosVersion); err != nil {
+		if _, err := r.ensureOSVersion(testCtx(t), &got, statusPatch, testTargetVersion); err != nil {
 			t.Fatal(err)
 		}
 		if err := statusPatch.Apply(testCtx(t), c, StatusFieldOwner, client.ForceOwnership); err != nil {

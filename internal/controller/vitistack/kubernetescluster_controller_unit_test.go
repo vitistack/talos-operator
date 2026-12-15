@@ -20,14 +20,14 @@ import (
 )
 
 const (
-	testNamespace    = "tenant"
-	testClusterID    = "c1"
-	testProvider     = "talos"
-	testTalosVersion = "v1.14.7"
-	testSecretPrefix = "viticonfig-"
-	testK8sVersion   = "1.36.3"
-	oldTalosVersion  = "v1.13.5"
-	// earlierTalosVersion is a target the spec asked for before testTalosVersion.
+	testNamespace     = "tenant"
+	testClusterID     = "c1"
+	testProvider      = "talos"
+	testTargetVersion = "v1.14.7"
+	testSecretPrefix  = "viticonfig-"
+	testK8sVersion    = "1.36.3"
+	oldTalosVersion   = "v1.13.5"
+	// earlierTalosVersion is a target the spec asked for before testTargetVersion.
 	earlierTalosVersion = "v1.14.0"
 )
 
@@ -240,12 +240,12 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 		{name: "no OS version leaves the cluster alone", running: oldTalosVersion},
 		{
 			name:         "OS version upgrades the first control plane",
-			osVersion:    testTalosVersion,
+			osVersion:    testTargetVersion,
 			running:      oldTalosVersion,
 			wantResult:   ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantUpgraded: []string{cp0IP},
 		},
-		{name: "control planes on the OS version are left alone", osVersion: testTalosVersion, running: testTalosVersion},
+		{name: "control planes on the OS version are left alone", osVersion: testTargetVersion, running: testTargetVersion},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -282,7 +282,7 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 	}
 }
 
-func TestHandleUpgradeReadsSecretWithConfiguredPrefix(t *testing.T) {
+func TestEnsureOSVersionReadsSecretWithConfiguredPrefix(t *testing.T) {
 	t.Parallel()
 
 	secret := talosconfigSecret()
@@ -305,7 +305,7 @@ func TestHandleUpgradeReadsSecretWithConfiguredPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.handleUpgrades(testCtx(t), cluster, statusPatch, testTalosVersion); err != nil {
+	if _, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {
@@ -345,7 +345,7 @@ func TestReconcileActsOnlyOnClustersManagedByV2(t *testing.T) {
 			if tt.deleting {
 				cluster.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
 			}
-			cluster.Spec.Cluster.OSVersion = testTalosVersion
+			cluster.Spec.Cluster.OSVersion = testTargetVersion
 			c := fake.NewClientBuilder().
 				WithScheme(testScheme(t)).
 				WithObjects(append(controlPlanes(), cluster)...).

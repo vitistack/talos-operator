@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-// Worker machine IPs used by TestHandleUpgradeWorkers.
+// Worker machine IPs used by TestEnsureWorkerOSVersion.
 const (
 	wrk0IP = "10.0.1.0"
 	wrk1IP = "10.0.1.1"
@@ -46,13 +46,13 @@ func managedCluster(pools ...string) *vitistackv1alpha1.KubernetesCluster {
 	return c
 }
 
-// convergedTalos returns a fake whose control planes run testTalosVersion,
+// convergedTalos returns a fake whose control planes run testTargetVersion,
 // plus the given worker nodes by IP.
 func convergedTalos(workers map[string]NodeInfo) *fakeTalos {
 	nodes := map[string]NodeInfo{
-		cp0IP: running(cp0Node, testTalosVersion),
-		cp1IP: running(cp1Node, testTalosVersion),
-		cp2IP: running(cp2Node, testTalosVersion),
+		cp0IP: running(cp0Node, testTargetVersion),
+		cp1IP: running(cp1Node, testTargetVersion),
+		cp2IP: running(cp2Node, testTargetVersion),
 	}
 	maps.Copy(nodes, workers)
 	return &fakeTalos{nodes: nodes}
@@ -71,7 +71,7 @@ func failWorkerList(err error) interceptor.Funcs {
 	}}
 }
 
-func TestHandleUpgradeWorkers(t *testing.T) {
+func TestEnsureWorkerOSVersion(t *testing.T) {
 	t.Parallel()
 
 	errBoom := errors.New("boom")
@@ -117,8 +117,8 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			name:    "all workers at desired version completes",
 			cluster: managedCluster("a"),
 			talos: convergedTalos(map[string]NodeInfo{
-				wrk0IP: running("wrk-0", testTalosVersion),
-				wrk1IP: running("wrk-1", testTalosVersion),
+				wrk0IP: running("wrk-0", testTargetVersion),
+				wrk1IP: running("wrk-1", testTargetVersion),
 			}),
 			workers:    []client.Object{worker("wrk-0", "a", wrk0IP, 0), worker("wrk-1", "a", wrk1IP, 1)},
 			wantStatus: metav1.ConditionFalse,
@@ -161,7 +161,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			cluster: managedCluster("a"),
 			talos: convergedTalos(map[string]NodeInfo{
 				wrk0IP: running("wrk-0", oldTalosVersion),
-				wrk1IP: {State: NodeStateRunning, NodeName: "wrk-1", TalosVersion: testTalosVersion},
+				wrk1IP: {State: NodeStateRunning, NodeName: "wrk-1", TalosVersion: testTargetVersion},
 			}),
 			workers:     []client.Object{worker("wrk-0", "a", wrk0IP, 0), worker("wrk-1", "a", wrk1IP, 1)},
 			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},
@@ -176,7 +176,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 				wrk0IP:     running("wrk-a-old", oldTalosVersion),
 				wrk1IP:     running("wrk-b-new", oldTalosVersion),
 				wrk2IP:     running("wrk-b-old", oldTalosVersion),
-				"10.0.1.3": running("wrk-b-oldest", testTalosVersion),
+				"10.0.1.3": running("wrk-b-oldest", testTargetVersion),
 			}),
 			workers: []client.Object{
 				worker("wrk-a-old", "a", wrk0IP, 0),
@@ -195,7 +195,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			cluster: managedCluster("a"),
 			talos: convergedTalos(map[string]NodeInfo{
 				wrk0IP: running("wrk-a", oldTalosVersion),
-				wrk1IP: running("wrk-gone", testTalosVersion),
+				wrk1IP: running("wrk-gone", testTargetVersion),
 			}),
 			workers:     []client.Object{worker("wrk-a", "a", wrk0IP, 0), worker("wrk-gone", "gone", wrk1IP, 1)},
 			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},
@@ -206,7 +206,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 		{
 			name:        "worker without a node pool blocks",
 			cluster:     managedCluster("a"),
-			talos:       convergedTalos(map[string]NodeInfo{wrk0IP: running("wrk-none", testTalosVersion)}),
+			talos:       convergedTalos(map[string]NodeInfo{wrk0IP: running("wrk-none", testTargetVersion)}),
 			workers:     []client.Object{worker("wrk-none", "", wrk0IP, 0)},
 			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantStatus:  metav1.ConditionTrue,
@@ -217,7 +217,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			name:    "worker being deleted is not scanned",
 			cluster: managedCluster("a"),
 			talos: convergedTalos(map[string]NodeInfo{
-				wrk0IP: running("wrk-0", testTalosVersion),
+				wrk0IP: running("wrk-0", testTargetVersion),
 			}),
 			workers:    []client.Object{deleting, worker("wrk-0", "a", wrk0IP, 0)},
 			wantStatus: metav1.ConditionFalse,
@@ -257,7 +257,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 			// A hanging deletion is left to the provider or a human.
 			name:    "replaced worker being deleted ends the replacement",
 			cluster: managedCluster("a"),
-			talos:   convergedTalos(map[string]NodeInfo{wrk1IP: running(testSurge, testTalosVersion)}),
+			talos:   convergedTalos(map[string]NodeInfo{wrk1IP: running(testSurge, testTargetVersion)}),
 			workers: []client.Object{markDeleting(worker("wrk-0", "a", wrk0IP, 0)), func() *vitistackv1alpha1.Machine {
 				m := surge("wrk-0")
 				m.Status.PublicIPAddresses = []string{wrk1IP}
@@ -289,7 +289,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 		{
 			name:    "surge machine whose worker is gone is a normal worker",
 			cluster: managedCluster("a"),
-			talos:   convergedTalos(map[string]NodeInfo{wrk0IP: running(testSurge, testTalosVersion)}),
+			talos:   convergedTalos(map[string]NodeInfo{wrk0IP: running(testSurge, testTargetVersion)}),
 			workers: []client.Object{func() *vitistackv1alpha1.Machine {
 				m := surge("wrk-gone")
 				m.Status.PublicIPAddresses = []string{wrk0IP}
@@ -320,7 +320,7 @@ func TestHandleUpgradeWorkers(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			res, err := r.handleUpgrades(testCtx(t), tt.cluster, statusPatch, testTalosVersion)
+			res, err := r.ensureOSVersion(testCtx(t), tt.cluster, statusPatch, testTargetVersion)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)

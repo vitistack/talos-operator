@@ -105,8 +105,8 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		}
 
 		talos := &fakeTalos{nodes: map[string]NodeInfo{
-			cp0IP:  running(cp0Node, testTalosVersion),
-			wrk0IP: running("wrk-current", testTalosVersion),
+			cp0IP:  running(cp0Node, testTargetVersion),
+			wrk0IP: running("wrk-current", testTargetVersion),
 			wrk1IP: running("wrk-outdated", oldTalosVersion),
 		}}
 		r := &KubernetesClusterReconciler{
@@ -199,7 +199,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 			}
 			for _, ip := range talos.rebooted {
 				if talos.nodes[ip].BootID == bootID(nodeNames[ip]) {
-					n := running(nodeNames[ip], testTalosVersion)
+					n := running(nodeNames[ip], testTargetVersion)
 					n.BootID += "-new"
 					talos.nodes[ip] = n
 				}
@@ -211,7 +211,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 			p := pass{reason: got.Status.Conditions[0].Reason}
 			if u := got.Status.Upgrade; u != nil {
 				p.upgrade = u.Machine
-				Expect(u.TalosVersion).To(Equal(testTalosVersion))
+				Expect(u.TalosVersion).To(Equal(testTargetVersion))
 			}
 			Expect(ownsStatusUpgrade(&got)).To(Equal(p.upgrade != ""), "field manager owns status.upgrade")
 			for n, cordoned := range workload.cordoned {
@@ -271,7 +271,7 @@ func envtestCluster(namespace string) *vitistackv1alpha1.KubernetesCluster {
 				ClusterUID: "00000000-0000-0000-0000-000000000001", ClusterId: testClusterID,
 				Provider: testProvider, Datacenter: "dc", Region: "r", Zone: "z", Project: "p",
 				Workspace: "w", Workorder: "wo", Environment: "dev", NetworkNamespaceName: "nn",
-				OSVersion: testTalosVersion,
+				OSVersion: testTargetVersion,
 			},
 			Topology: vitistackv1alpha1.KubernetesClusterSpecTopology{
 				Version: testK8sVersion,

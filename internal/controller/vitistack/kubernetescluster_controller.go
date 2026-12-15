@@ -160,16 +160,16 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	// TODO: temporary check
-	talosVersion := kubernetesCluster.Spec.Cluster.OSVersion
-	if talosVersion == "" {
+	targetVersion := kubernetesCluster.Spec.Cluster.OSVersion
+	if targetVersion == "" {
 		return ctrl.Result{}, nil
 	}
-	return r.handleUpgrades(ctx, &kubernetesCluster, statusPatch, talosVersion)
+	return r.ensureOSVersion(ctx, &kubernetesCluster, statusPatch, targetVersion)
 }
 
-// handleUpgrades rolls the cluster to talosVersion: control planes in place
+// ensureOSVersion rolls the cluster to targetVersion: control planes in place
 // first, then workers.
-func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, talosVersion string) (ctrl.Result, error) {
+func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, targetVersion string) (ctrl.Result, error) {
 	log := logr.FromContextAsSlogLogger(ctx)
 	// get talosconfig from secret for communication with the talos cluster (upgrade, etc)
 	// get kubeconfig from secret for communication with the k8s cluster (cordon/drain/uncordon)
@@ -202,8 +202,7 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 		})
 	}
 
-	// upgrade control planes in place
-	done, res, err := r.upgradeControlPlanes(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, talosVersion)
+	done, res, err := r.ensureControlPlaneOSVersion(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, targetVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
 	}
@@ -211,7 +210,7 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 		return res, nil
 	}
 
-	done, res, err = r.upgradeWorkers(ctx, kubernetesCluster, statusPatch, talosconfig, talosVersion)
+	done, res, err = r.ensureWorkerOSVersion(ctx, kubernetesCluster, statusPatch, talosconfig, targetVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
 	}
@@ -219,12 +218,12 @@ func (r *KubernetesClusterReconciler) handleUpgrades(ctx context.Context, kubern
 		return res, nil
 	}
 
-	log.Debug("finished upgrading cluster", "talosVersion", talosVersion)
+	log.Debug("finished upgrading cluster", "targetVersion", targetVersion)
 	statusPatch.SetCondition(&metav1.Condition{
 		Type:    conditionTalosUpgrading,
 		Status:  metav1.ConditionFalse,
 		Reason:  reasonUpgradeCompleted,
-		Message: "All nodes run Talos " + talosVersion,
+		Message: "All nodes run Talos " + targetVersion,
 	})
 	return ctrl.Result{}, nil
 }

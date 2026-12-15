@@ -59,7 +59,7 @@ Talos v1.14.7 source shows two upgrade APIs:
   under a lock, then runs install, cordon/drain, and reboot on the node in the background.
 
 Decided: build on the new API. The operator owns the etcd gate, drain, reboot,
-and uncordon, as `talosctl` does, but without blocking (ADR 0011). `upgradeControlPlane` drains
+and uncordon, as `talosctl` does, but without blocking (ADR 0011). `drainAndUpgradeControlPlane` drains
 (`WorkloadClient.Drain`), installs (`TalosUpgrader.Upgrade`), and records the
 install; a later pass reboots; once the node is ready on a new boot a pass
 uncordons it (`WorkloadClient.Uncordon`) and clears the record. The experiments should still measure the window after `Reboot` in which
@@ -85,7 +85,7 @@ only if the first node's etcd member already looks unhealthy. Experiment 4 in
 `test/local/README.md` checks both claims.
 
 - Time from `Upgrade` RPC return until `MachineStatus` stage leaves `running`
-  (the window behind `TestHandleUpgradesNeverUpgradesTwoNodes`).
+  (the window behind `TestEnsureOSVersionNeverUpgradesTwoNodes`).
 - Full stage/ready sequence during an upgrade, and what the Version API returns
   while rebooting.
 - A second `Upgrade` call while one is running: what error and code?
