@@ -26,6 +26,8 @@ import (
 	logr "github.com/go-logr/logr"
 	"github.com/vitistack/common/pkg/operator/finalizers/v2"
 	"github.com/vitistack/common/pkg/operator/statusapply"
+	"github.com/vitistack/common/pkg/operator/tracing"
+	"github.com/vitistack/common/pkg/tracing/vititracer"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -111,6 +113,12 @@ func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
 func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
+	ctx, span := tracing.Start(ctx, "KubernetesClusterReconciler", req)
+	// Registered first so it runs last and also records status apply errors.
+	defer func() {
+		_ = vititracer.SpanError(span, err)
+		span.End()
+	}()
 	logger := logr.FromContextAsSlogLogger(ctx)
 
 	var kubernetesCluster vitistackv1alpha1.KubernetesCluster

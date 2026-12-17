@@ -66,6 +66,9 @@ spec:
         env:
         - name: CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS
           value: "30"
+        # Tracing is off; set OTEL_EXPORTER_OTLP_ENDPOINT and remove this to send spans.
+        - name: OTEL_SDK_DISABLED
+          value: "true"
         image: controller:latest
         name: manager
         ports:

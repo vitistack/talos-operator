@@ -298,7 +298,7 @@ Rules that are easy to miss:
 - Use `log/slog` with structured key/value attributes. In reconcilers get it
   per call with `logr.FromContextAsSlogLogger(ctx)`; do not pass loggers
   between steps or store them on the reconciler. Elsewhere inject `*slog.Logger`.
-- Start each Reconcile with a `tracing.Start` span from `vitistack/common`.
+- Start each Reconcile with a `tracing.Start` span (`vitistack/common/pkg/operator/tracing`) and record the returned error on it with `vititracer.SpanError`.
 - Log at the boundary where an error is handled, not at every layer.
 
 ## Testing

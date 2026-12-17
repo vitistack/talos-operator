@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"flag"
@@ -30,6 +31,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	"github.com/go-logr/logr"
+	"github.com/vitistack/common/pkg/tracing/vititracer"
 	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -178,6 +180,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Configured by the standard OTEL_* environment variables;
+	// OTEL_SDK_DISABLED=true turns it off.
+	if err := vititracer.InitWithDefault(context.Background()); err != nil {
+		setupLog.Error(err, "Failed to set up tracing")
+		os.Exit(1)
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
 		// Read Secrets directly so the manager doesn't watch every Secret in the cluster.
@@ -237,7 +246,13 @@ func main() {
 	}
 
 	setupLog.Info("Starting manager")
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+	err = mgr.Start(ctrl.SetupSignalHandler())
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if serr := vititracer.Shutdown(shutdownCtx); serr != nil {
+		setupLog.Error(serr, "Could not flush traces")
+	}
+	cancel()
+	if err != nil {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}

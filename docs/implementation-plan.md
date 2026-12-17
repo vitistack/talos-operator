@@ -87,7 +87,7 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 
 - [x] Use OS-neutral names where the code is not about a Talos mechanism (ARCHITECTURE principle 9): `NodeInfo.TalosVersion` → `OSVersion` and the worker condition message "running Talos".
 - [x] Rename `status.upgrade.talosVersion` → `osVersion` in common (common `66a415e`, pinned in go.mod).
-- [ ] Start each reconcile with a `tracing.Start` span.
+- [x] Start each reconcile with a `tracing.Start` span (tracing off by default via `OTEL_SDK_DISABLED`).
 - [ ] Remove the scaffold TODO and the leftover `logf.FromContext` call.
 - [ ] Use or remove the unused fields in `ControllerConfig`.
 

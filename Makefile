@@ -130,10 +130,12 @@ build: manifests generate fmt vet ## Build manager binary.
 	go build -o bin/manager cmd/main.go
 
 CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS ?= 30
+# Tracing is off by default; set OTEL_SDK_DISABLED=false and OTEL_EXPORTER_OTLP_ENDPOINT to send spans.
+OTEL_SDK_DISABLED ?= true
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
-	CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS=$(CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS) go run ./cmd/main.go
+	CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS=$(CONTROLLER_CONTINUAL_POLL_INTERVAL_IN_SECONDS) OTEL_SDK_DISABLED=$(OTEL_SDK_DISABLED) go run ./cmd/main.go
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.

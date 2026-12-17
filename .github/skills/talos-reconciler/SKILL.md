@@ -15,7 +15,7 @@ observed state of the cluster, child CRs, Talos nodes, and workload K8s nodes,
 never from "what changed" or sticky flags in a Secret. Every pass runs these
 steps in order:
 
-1. Start a span with `tracing.Start` (`vitistack/common`) and get the logger
+1. Start a span with `tracing.Start` (`vitistack/common/pkg/operator/tracing`) and get the logger
    via `logr.FromContextAsSlogLogger(ctx)`.
 2. Fetch `KubernetesCluster` with `operator.GetObject`; `NotFound` ->
    `return ctrl.Result{}, nil`.
@@ -41,7 +41,11 @@ inside `Reconcile`. Every external call receives `ctx`.
 ```go
 func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
 	ctx, span := tracing.Start(ctx, "KubernetesClusterReconciler", req)
-	defer span.End()
+	// Registered first so it runs last and also records status apply errors.
+	defer func() {
+		_ = vititracer.SpanError(span, err)
+		span.End()
+	}()
 
 	var cluster v1.KubernetesCluster
 	if err := operator.GetObject(ctx, r, req, &cluster); err != nil {
