@@ -53,10 +53,13 @@ coupling.
    `*workload.Client` adapters holding only static operator config (RPC
    timeouts, supported version mappings); per-cluster credentials are passed
    per method call.
-4. **Secrets hold credentials only.** The cluster `Secret` stores only immutable
-   cluster credentials (`talosconfig`, `kubeconfig`, `secrets.yaml`, base role
-   configs). It is **never** used as a state database for flags, timestamps,
-   health checks, or upgrade bookkeeping.
+4. **Secrets hold credentials only.** Cluster credentials live in Secrets with
+   standard names owned by the `KubernetesCluster` (ADR 0021):
+   `<cluster>-kubeconfig`, `<cluster>-ca`, `<cluster>-talos-secrets`
+   (secrets bundle and talosconfig). Rendered configs are not stored; they
+   are generated per Talos version (ADR 0018). Until the migration, v2 reads
+   v1's `$SECRET_PREFIX<clusterId>` Secret. Secrets are **never** used as a
+   state database for flags, timestamps, health checks, or upgrade bookkeeping.
 5. **Observed state, not sticky flags.** Every phase decides what to do from
    live observations: child `Machine` CRs, `ControlPlaneVirtualSharedIP`, the
    credential `Secret`, Talos node state, and workload K8s `Node` objects.
@@ -74,11 +77,10 @@ coupling.
    installs, reboots, and uncordons it once it is back. Nodes older than Talos
    1.13 are rejected; there is no fallback to the legacy upgrade API, whose
    drain, reboot, and etcd lock would conflict with these steps.
-   A version upgrade keeps each node's schematic: the adapter reads the node's
-   `machine.install.image` and changes only the tag, so clusters may mix
-   schematics. Changing a schematic is a separate, later input from the spec
-   (cluster default with a node pool override) that the controller passes
-   through without interpreting.
+   The installer image is built from the declared image (factory, platform,
+   schematic) and the target version, never from the node's
+   `machine.install.image` (ADR 0019). The current code still swaps the tag of
+   the node's image until the declared image field exists.
    The install pass records the node's boot ID in `status.upgrade` and a later
    pass reboots, so the record is stored before the node goes down. Until the
    boot ID changes the node is still going down, even if it reports running
@@ -101,11 +103,22 @@ coupling.
    execute single-operation mechanics and map errors.
 9. **One operator per provider.** Another OS or Kubernetes distribution gets
    its own operator, selected by `spec.cluster.provider`, not another adapter
-   here. So the controller may use Talos names, but `internal/workload` stays
+   here. So the control-plane upgrade may use Talos names, but `internal/workload` stays
    provider-neutral: no Talos imports, and the Nodes it cordons are marked
    with `vitistack.io/cordoned-by: <operator name>` so `Uncordon` only undoes
    its own cordons. When a second operator needs it, the workload client moves
    to `vitistack/common` together with `RetryError` and `RejectedError`.
+   To keep the next operator from starting over, without abstracting for it now:
+   - Talos knowledge stays behind `TalosUpgrader` and in `internal/talos`. Code
+     that works on Machines and Kubernetes Nodes (worker surge-and-replace,
+     teardown, readiness gates) asks it questions in domain terms, such as which
+     OS version a node runs, and names nothing after Talos.
+   - Condition reasons, messages, status fields and annotations use
+     OS-neutral words (`osVersion`, "node", "machine") unless they describe a
+     Talos mechanism (etcd leadership, boot ID).
+   - No `OSProvider` interface or plugin registry until a second provider
+     exists; the code that is lifted then is the code that already avoids
+     Talos.
 
 ## Reconcile pipeline
 
@@ -161,9 +174,10 @@ needs to wait or has performed a state-mutating external action:
 - `KubernetesCluster` owns child `Machine` and `ControlPlaneVirtualSharedIP`
   CRs via owner references and watches them with predicates that drop
   heartbeat-only status updates.
-- On deletion, the finalizer ensures owned resources and the credential `Secret`
-  are cleaned up before removing the finalizer. Deleting an already-gone
-  resource is success.
+- On deletion, the finalizer ensures owned resources are cleaned up before
+  removing the finalizer. The cluster Secrets carry an owner reference to the
+  `KubernetesCluster`, so garbage collection removes them (ADR 0021). Deleting
+  an already-gone resource is success.
 
 ## Benefits
 

@@ -21,7 +21,8 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 - [x] Implement the Talos adapter in `internal/talos` with loopback mTLS tests.
 - [x] Implement the workload adapter in `internal/workload` with a non-blocking drain (ADR 0011).
 - [x] Wire both adapters into `cmd/main.go`.
-- [ ] Add a `ConfigBuilder` to `internal/talos` that renders worker.yaml with the per-node patches (ADR 0015).
+- [ ] Add a `ConfigBuilder` to `internal/talos` that generates the worker config for the target version from the secrets bundle, with a `net0` link alias selected by MAC and the per-node values (ADR 0018).
+- [ ] Build the installer image from the declared image and the target version instead of the node's install image (ADR 0019).
 - [ ] Bring back `ApplyMaintenanceConfig` on the Talos adapter for new worker nodes.
 - [ ] Add `DeleteNode` to the workload adapter for worker teardown.
 
@@ -58,11 +59,17 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 - [ ] Stop retrying a fatal error until the spec generation changes.
 - [ ] Refuse a downgrade instead of treating it as a pending upgrade.
 - [ ] Check the target version against the Talos and Kubernetes support matrix.
+- [ ] Reject a target version newer than the Talos machinery library can render (`UnsupportedVersion`).
 - [ ] Take or require an etcd backup before upgrading control planes.
 - [ ] Allow a retry of the same version after a rollback.
 - [ ] Surface a node that stays running but never becomes ready after an upgrade.
 - [ ] Make `Upgrade` non-blocking instead of waiting for the installer to finish.
 - [ ] Clean up surge Machines when the KubernetesCluster is deleted.
+
+## Migration
+
+- [ ] Import observed versions and hand-applied settings from each node's running config, then dry-run the first re-render per node with a report per cluster (ADR 0020).
+- [ ] Copy v1's `$SECRET_PREFIX<clusterId>` Secret into the standard Secrets with owner references, and delete orphaned v1 Secrets (ADR 0021).
 
 ## Plumbing
 
@@ -70,11 +77,15 @@ place, workers by surge-and-replace. Design decisions are in [adrs/](adrs/).
 - [ ] Decide which Machine status address is the node's Talos API address.
 - [ ] Validate the `osVersion` format with a validating webhook.
 - [ ] Move the Machine annotation keys to `vitistack/common`.
+- [ ] Replace the `vitistack.io/replaces` annotation with a count against the pool's worker count once the CRD holds it (ADR 0017).
 - [ ] Release `vitistack/common` with the CRD changes and bump `go.mod`.
 - [ ] Release a trimmed v1 that leaves Machines of annotated clusters alone.
+- [ ] Read credentials from the standard Secrets `<cluster>-kubeconfig`, `<cluster>-ca` and `<cluster>-talos-secrets`, owned by the KubernetesCluster, and drop `SECRET_PREFIX` (ADR 0021; after the migration).
+- [ ] Settle the key names inside the standard Secrets.
 
 ## Hygiene
 
+- [ ] Use OS-neutral names where the code is not about a Talos mechanism (ARCHITECTURE principle 9): `NodeInfo.TalosVersion` → `OSVersion`, the worker condition message "running Talos", and `status.upgrade.talosVersion` in common before it is released.
 - [ ] Start each reconcile with a `tracing.Start` span.
 - [ ] Remove the scaffold TODO and the leftover `logf.FromContext` call.
 - [ ] Use or remove the unused fields in `ControllerConfig`.

@@ -1,6 +1,6 @@
 # 0015: New workers get v1's per-node config, endpoint from worker.yaml
 
-Accepted, 2026-12.
+Superseded by 0018.
 
 **Context:** All environments use static IPs. A replacement must match the
 node it replaces, and missing pool taints would let pods land where they

@@ -1,6 +1,6 @@
 # 0005: Version upgrades keep each node's schematic
 
-Accepted, 2026-12.
+Superseded by 0019.
 
 **Context:** Clusters use different Image Factory schematics (extensions)
 today, and clusters may become heterogeneous. v1 pinned the installer image

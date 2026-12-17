@@ -28,9 +28,10 @@ Keep interfaces narrow—only the methods the reconciler actually calls.
 
 ## Statelessness & per-cluster credentials
 
-- Adapters hold only static operator configuration (RPC timeouts, installer
-  image registry/schematic, version adapter registry). The reconciler passes a
-  Talos version; the adapter turns it into an installer image.
+- Adapters hold only static operator configuration (RPC timeouts, version
+  adapter registry). The reconciler passes the declared image (factory,
+  platform, schematic) and the target version; the adapter turns them into an
+  installer image and never reads the node's `machine.install.image` (ADR 0019).
 - Per-cluster credentials (`talosconfig []byte` or `kubeconfig []byte`) and
   target node IPs are passed as arguments to each call.
 - Every method takes `ctx context.Context` first and applies an explicit

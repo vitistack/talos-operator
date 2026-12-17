@@ -17,3 +17,9 @@ human. A worker in a pool the spec does not list blocks with
 
 **Consequences:** The in-flight rule of [0013](0013-worker-surge-machine.md)
 now also requires that the old Machine is not being deleted.
+
+The current number of workers is the authority. No CRD holds the number a pool
+should have, so the `vitistack.io/replaces` annotation is what tells a surge
+Machine apart from a scale-up. Once the CRD holds that number, v2 drops the
+annotation: a pool with more Machines than its count has a surge in flight,
+and v2 removes its oldest outdated worker.

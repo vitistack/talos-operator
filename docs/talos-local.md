@@ -166,6 +166,7 @@ is released ([crd-changes.md](crd-changes.md)).
 
 ## Open decisions
 
-- Installer image for `Upgrade`: now the node's own install image with the
-  tag swapped. Revisit if the schematic must change with the version.
+- Installer image for `Upgrade`: still the node's own install image with the
+  tag swapped. ADR 0019 replaces it with the declared image once that field
+  exists in a CRD.
 - `ApplyMaintenanceConfig` was removed from `TalosUpgrader`; the worker phase adds it back.
