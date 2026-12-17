@@ -208,7 +208,7 @@ func controlPlanes() []client.Object {
 }
 
 func running(nodeName, version string) NodeInfo {
-	return NodeInfo{State: NodeStateRunning, NodeName: nodeName, BootID: bootID(nodeName), TalosVersion: version, Ready: true}
+	return NodeInfo{State: NodeStateRunning, NodeName: nodeName, BootID: bootID(nodeName), OSVersion: version, Ready: true}
 }
 
 // previousBootID is a boot ID from before the node's last reboot.
@@ -224,7 +224,7 @@ func upgradeStatus(ac *vitistackv1alpha1ac.KubernetesClusterUpgradeStatusApplyCo
 	if ac == nil {
 		return nil
 	}
-	return &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: *ac.Machine, BootID: *ac.BootID, TalosVersion: *ac.TalosVersion}
+	return &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: *ac.Machine, BootID: *ac.BootID, OSVersion: *ac.OSVersion}
 }
 
 func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {

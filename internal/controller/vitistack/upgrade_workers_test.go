@@ -161,7 +161,7 @@ func TestEnsureWorkerOSVersion(t *testing.T) {
 			cluster: managedCluster("a"),
 			talos: convergedTalos(map[string]NodeInfo{
 				wrk0IP: running("wrk-0", oldTalosVersion),
-				wrk1IP: {State: NodeStateRunning, NodeName: "wrk-1", TalosVersion: testTargetVersion},
+				wrk1IP: {State: NodeStateRunning, NodeName: "wrk-1", OSVersion: testTargetVersion},
 			}),
 			workers:     []client.Object{worker("wrk-0", "a", wrk0IP, 0), worker("wrk-1", "a", wrk1IP, 1)},
 			wantResult:  ctrl.Result{RequeueAfter: requeueUpgradeWait},

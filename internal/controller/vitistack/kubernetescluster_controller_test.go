@@ -211,7 +211,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 			p := pass{reason: got.Status.Conditions[0].Reason}
 			if u := got.Status.Upgrade; u != nil {
 				p.upgrade = u.Machine
-				Expect(u.TalosVersion).To(Equal(testTargetVersion))
+				Expect(u.OSVersion).To(Equal(testTargetVersion))
 			}
 			Expect(ownsStatusUpgrade(&got)).To(Equal(p.upgrade != ""), "field manager owns status.upgrade")
 			for n, cordoned := range workload.cordoned {

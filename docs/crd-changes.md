@@ -27,7 +27,7 @@ status:
   upgrade:
     machine: cp-0
     bootID: 0413110e-c40a-41b5-b147-ca0d8e305fa6
-    talosVersion: v1.14.7
+    osVersion: v1.14.7
 ```
 
 Set after a successful install and before the reboot, cleared once the node

@@ -40,8 +40,9 @@ type NodeInfo struct {
 	NodeName string
 	// BootID changes every time the node boots.
 	BootID string
-	// TalosVersion is normalised by the implementation, e.g. "v1.14.7".
-	TalosVersion string
+	// OSVersion is the running OS version, normalised by the implementation,
+	// e.g. "v1.14.7".
+	OSVersion string
 	// Ready is true when all Talos services are healthy, etcd included on
 	// control planes.
 	Ready bool

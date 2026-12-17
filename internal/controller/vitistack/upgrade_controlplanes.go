@@ -95,18 +95,18 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 			case info.BootID == upgStatus.BootID:
 				// Installed but maybe not rebooted yet. Another target version
 				// is installed over by treating the node as pending.
-				recorded = upgStatus.TalosVersion == targetVersion
+				recorded = upgStatus.OSVersion == targetVersion
 			case info.State == NodeStateRunning:
-				if upgStatus.TalosVersion == targetVersion && info.TalosVersion != targetVersion {
+				if upgStatus.OSVersion == targetVersion && info.OSVersion != targetVersion {
 					return false, ctrl.Result{}, &RejectedError{
-						Message: "Control plane node " + machine.Name + " booted Talos " + info.TalosVersion + " instead of " + targetVersion + "; Talos rolled back the upgrade",
+						Message: "Control plane node " + machine.Name + " booted Talos " + info.OSVersion + " instead of " + targetVersion + "; Talos rolled back the upgrade",
 					}
 				}
 				// Talos drops its fallback boot entry only once the node is
 				// running and ready; until then it may still roll back.
 				booted = info.Ready
-				if booted && info.TalosVersion != upgStatus.TalosVersion {
-					log.Warn("Talos rolled back the upgrade of control plane node", "machine", machine.Name, "installed", upgStatus.TalosVersion, "running", info.TalosVersion, "target", targetVersion)
+				if booted && info.OSVersion != upgStatus.OSVersion {
+					log.Warn("Talos rolled back the upgrade of control plane node", "machine", machine.Name, "installed", upgStatus.OSVersion, "running", info.OSVersion, "target", targetVersion)
 				}
 			}
 		}
@@ -121,7 +121,7 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 			installed = &n
 		case booted:
 			rebooted = &n
-		case info.TalosVersion == targetVersion:
+		case info.OSVersion == targetVersion:
 			onTargetVersion = append(onTargetVersion, n)
 		default:
 			pending = append(pending, n)
@@ -135,22 +135,22 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 		return false, res, err
 	}
 
-/*
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡖⠙⡢⠀⠀⠀⠀⠀⠀⠀
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣿⡏⠀⠀⠀⠀⠀⠀⠀⠀
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣼⣿⡿⣿⠀⠀⠀⠀⠀⠀⠀⠀
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣤⠶⠞⠛⠿⣿⣿⡿⣿⣇⡀⠀⠀⠀⠀⠀⠀
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡾⠋⢠⠄⠀⠀⠀⠀⠈⠉⡉⠈⠛⢦⡀⠀⠀⠀⠀
-⠀⠀⠀⠀⠀⣤⠀⠀⠀⠀⠀⠻⢦⣴⣀⣀⠀⠀⠀⠀⢈⠁⣀⡄⠀⠹⣆⠀⠀⠀
-⠀⠀⠀⠀⢰⠓⡄⠀⠀⠀⠀⠀⢸⡇⠉⠉⠙⠛⠛⠛⠛⠛⠉⠀⠀⠀⠹⣆⠀⠀
-⢠⣒⣊⢍⣩⢙⣩⣍⡩⡇⠀⠀⢸⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢻⡀⠀
-⣸⣀⣈⣁⣀⣉⣀⣀⣠⣇⠀⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡆⠘⣇⠀
-⠉⠉⠉⠛⠿⠻⣯⠉⠉⠉⠀⢀⣾⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⢿⠀
-⠀⠀⠀⠀⠀⠀⠈⢳⣄⠀⢠⡞⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⢸⡇
-⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠋⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⠁⠀⠘⣇
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣿⠀⠀⠀⣿
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠟⠁⠀⠀⢻
-*/
+	/*
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡖⠙⡢⠀⠀⠀⠀⠀⠀⠀
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣿⡏⠀⠀⠀⠀⠀⠀⠀⠀
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣼⣿⡿⣿⠀⠀⠀⠀⠀⠀⠀⠀
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣤⠶⠞⠛⠿⣿⣿⡿⣿⣇⡀⠀⠀⠀⠀⠀⠀
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡾⠋⢠⠄⠀⠀⠀⠀⠈⠉⡉⠈⠛⢦⡀⠀⠀⠀⠀
+	   ⠀⠀⠀⠀⠀⣤⠀⠀⠀⠀⠀⠻⢦⣴⣀⣀⠀⠀⠀⠀⢈⠁⣀⡄⠀⠹⣆⠀⠀⠀
+	   ⠀⠀⠀⠀⢰⠓⡄⠀⠀⠀⠀⠀⢸⡇⠉⠉⠙⠛⠛⠛⠛⠛⠉⠀⠀⠀⠹⣆⠀⠀
+	   ⢠⣒⣊⢍⣩⢙⣩⣍⡩⡇⠀⠀⢸⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢻⡀⠀
+	   ⣸⣀⣈⣁⣀⣉⣀⣀⣠⣇⠀⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡆⠘⣇⠀
+	   ⠉⠉⠉⠛⠿⠻⣯⠉⠉⠉⠀⢀⣾⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⢿⠀
+	   ⠀⠀⠀⠀⠀⠀⠈⢳⣄⠀⢠⡞⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⢸⡇
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠋⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⠁⠀⠘⣇
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣿⠀⠀⠀⣿
+	   ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠟⠁⠀⠀⢻
+	*/
 	// no more machines to upgrade; done
 	if installed == nil && len(pending) == 0 {
 		return true, ctrl.Result{}, nil
@@ -252,7 +252,7 @@ func (r *KubernetesClusterReconciler) drainAndUpgradeControlPlane(ctx context.Co
 	statusPatch.Status().WithUpgrade(vitistackv1alpha1ac.KubernetesClusterUpgradeStatus().
 		WithMachine(target.name).
 		WithBootID(target.bootID).
-		WithTalosVersion(targetVersion))
+		WithOSVersion(targetVersion))
 	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Installed Talos "+targetVersion+" on control plane node "+target.name))
 	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }

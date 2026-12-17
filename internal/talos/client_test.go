@@ -67,7 +67,7 @@ func TestNode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := vitistack.NodeInfo{State: tt.want, NodeName: testHostname, BootID: "boot-1", TalosVersion: "v1.14.7", Ready: tt.ready}
+			want := vitistack.NodeInfo{State: tt.want, NodeName: testHostname, BootID: "boot-1", OSVersion: "v1.14.7", Ready: tt.ready}
 			if got != want {
 				t.Errorf("Node() = %+v, want %+v", got, want)
 			}

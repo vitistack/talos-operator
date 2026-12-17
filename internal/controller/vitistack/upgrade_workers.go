@@ -113,7 +113,7 @@ func (r *KubernetesClusterReconciler) ensureWorkerOSVersion(ctx context.Context,
 			statusPatch.SetCondition(upgradingCondition(reasonWaitingForNodes, "Waiting for worker node "+m.Name+" to be running and ready"))
 			return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 		}
-		if outdated == nil && info.TalosVersion != targetVersion {
+		if outdated == nil && info.OSVersion != targetVersion {
 			outdated = m
 		}
 	}
@@ -142,7 +142,7 @@ func (r *KubernetesClusterReconciler) ensureWorkerOSVersion(ctx context.Context,
 	if dropped := droppedSizing(outdated); len(dropped) > 0 {
 		log.Warn("Created Machine without the sizing of the Machine it replaces", "machine", name, "replaces", outdated.Name, "machineClass", outdated.Spec.MachineClass, "dropped", dropped)
 	}
-	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running Talos "+targetVersion))
+	statusPatch.SetCondition(upgradingCondition(reasonReplacingWorker, "Created worker machine "+name+" to replace "+outdated.Name+" with one running OS version "+targetVersion))
 	return false, ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }
 

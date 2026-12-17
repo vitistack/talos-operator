@@ -52,11 +52,11 @@ func (c *Client) Node(ctx context.Context, talosconfig []byte, nodeIP string) (v
 	}
 
 	return vitistack.NodeInfo{
-		State:        nodeState(ms.TypedSpec().Stage),
-		NodeName:     hostname.TypedSpec().Hostname,
-		BootID:       strings.TrimSpace(bootID),
-		TalosVersion: version.GetMessages()[0].GetVersion().GetTag(),
-		Ready:        ms.TypedSpec().Status.Ready,
+		State:     nodeState(ms.TypedSpec().Stage),
+		NodeName:  hostname.TypedSpec().Hostname,
+		BootID:    strings.TrimSpace(bootID),
+		OSVersion: version.GetMessages()[0].GetVersion().GetTag(),
+		Ready:     ms.TypedSpec().Status.Ready,
 	}, nil
 }
 

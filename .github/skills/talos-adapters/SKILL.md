@@ -47,9 +47,9 @@ type NodeState int // NodeStateUnknown, NodeStateMaintenance, NodeStateBooting, 
 
 // NodeInfo is what the reconciler reads about one Talos node.
 type NodeInfo struct {
-	State        NodeState
-	TalosVersion string // normalised by the adapter, e.g. "v1.14.7"
-	Ready        bool   // Talos MachineStatus ready: all services healthy, etcd included on control planes
+	State     NodeState
+	OSVersion string // normalised by the adapter, e.g. "v1.14.7"
+	Ready     bool   // Talos MachineStatus ready: all services healthy, etcd included on control planes
 }
 
 // RejectedError: retrying cannot help (invalid config, unsupported version).
