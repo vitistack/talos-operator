@@ -182,8 +182,8 @@ working on the matching code:
   interfaces, `NodeState`, gRPC/Talos error mapping, and adapter testing.
 - `reconciler-tdd`: test-first workflow, table-driven unit tests with fakes,
   and the manager-driven envtest suite every controller needs.
-- `go-design`: interface ownership, construction, naming, signatures, and a
-  self-review checklist. Load it before writing or proposing any new or changed
+- `go-design`: interface ownership, construction, naming, signatures,
+  decomposing functions, and a self-review checklist. Load it before writing or proposing any new or changed
   Go type, interface, package, or constructor, including sketches in chat.
 - `adr`: when and how to record a minimal ADR in `docs/adrs/` once a pivotal
   design decision is settled, and how to supersede one.
@@ -264,9 +264,14 @@ Rules that are easy to miss:
   `helpers`, or `base` packages.
 - Names: avoid stutter (`talos.Client`, not `talos.TalosClientService`). Short
   names in small scopes, descriptive names in large ones. Initialisms stay
-  uppercase (`ID`, `URL`, `HTTP`, `IP`, `VIP`, `TLS`, `API`).
+  uppercase (`ID`, `URL`, `HTTP`, `IP`, `VIP`, `TLS`, `API`). Use the words in
+  the [Vocabulary](docs/ARCHITECTURE.md#vocabulary); don't invent synonyms.
 - Keep functions small and focused. Early return; keep the happy path
   left-aligned. Avoid deep nesting and `else` after `return`.
+- `make lint` limits function length, cognitive complexity, nesting, argument
+  count and file length. When a limit trips, extract named concepts (observe,
+  decide, act); never cut a function in half, `//nolint` a limit, or add to the
+  baseline in `.golangci.yml`. See "Decomposing functions" in `go-design`.
 - Prefer concrete types and plain structs. Use generics only when they remove
   real duplication across types, never as a default.
 - Comments explain why, not what. Every exported identifier gets a doc comment

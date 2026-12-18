@@ -120,6 +120,44 @@ coupling.
      exists; the code that is lifted then is the code that already avoids
      Talos.
 
+## Vocabulary
+
+One word per concept, in code, conditions, logs, and docs. Use these words and
+don't invent synonyms; if a concept is missing, add it here in the same change.
+
+| Term | Meaning | In code |
+|---|---|---|
+| Machine | The `Machine` CR for one VM or host. Named by us | `machine`, `cpMachines`, `workers` |
+| Node | The Kubernetes Node in the workload cluster, named by the node's hostname. Never assume it equals the Machine name | `NodeInfo.NodeName`, `nodeName` |
+| control plane, worker | A node's role, from the Machine's role label | `controlPlaneRole`, `workerRole` |
+| node pool | A named group of workers in `spec.topology.workers.nodePools` | `pool`, `NodePoolAnnotation` |
+| target version | The OS version the spec asks for | `targetVersion` |
+| running version | The OS version a node runs now | `NodeInfo.OSVersion` |
+| OS version | Generic word for both above. Say `Talos` only inside `internal/talos` or for a Talos mechanism | `OSVersion`, never `TalosVersion` outside `internal/talos` |
+| outdated | A node whose running version differs from the target version | `outdated` |
+| install | Write a new OS version to a node's disk (Talos `Upgrade` API); it runs only after a reboot | `Upgrade`, "Installed Talos …" |
+| reboot | Boot a node into the installed version | `Reboot` |
+| upgrade | The whole in-place sequence for a control plane: drain, install, reboot, uncordon | `ensureControlPlaneOSVersion` |
+| install record | `status.upgrade`: the Machine, boot ID, and version of an install that hasn't booted yet | `upgStatus` |
+| boot ID | Changes on every boot; tells "still going down" from "booted again" | `NodeInfo.BootID` |
+| rollback | A node booted a version other than the one installed | `RejectedError`, `FatalError` |
+| surge Machine | A new worker Machine created to replace an outdated one | `surge`, `surgeMachine` |
+| old Machine | The worker Machine a surge Machine replaces | `old`, `vitistack.io/replaces` |
+| replace | Worker update: create the surge Machine, wait until it is ready, drain and delete the old one | `replacement`, `ensureWorkerOSVersion` |
+| drain, cordon, uncordon | Kubernetes Node operations through `WorkloadClient`, respecting PDBs | `Drain`, `Uncordon` |
+| phase | One ordered step of the Reconcile pipeline below | `ensure<Thing>` methods |
+| pass | One call of `Reconcile`; does at most one external mutation | |
+
+Naming patterns:
+
+- `ensure<Thing>` brings one thing to its desired state, one step per pass,
+  and reports whether it is done.
+- Act functions are named for the action and its target:
+  `drainAndUpgradeControlPlane`, `rebootControlPlane`, `finishControlPlane`.
+- Pure decisions are named for the answer: `etcdProblem`, `replacement`.
+- Condition reasons are `UpperCamelCase` verbs or states from this table:
+  `DrainingNode`, `RebootingNode`, `WaitingForEtcd`.
+
 ## Reconcile pipeline
 
 Each `Reconcile` pass runs these phases in order and stops as soon as a phase

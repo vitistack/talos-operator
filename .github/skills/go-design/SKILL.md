@@ -1,6 +1,6 @@
 ---
 name: go-design
-description: Rules and self-review checklist for designing Go types, interfaces, packages, constructors, and function signatures in talos-operator. Load before writing or proposing any new or changed Go API, including sketches and examples in chat, so designs are idiomatic Go and fit docs/ARCHITECTURE.md.
+description: Rules and self-review checklist for designing Go types, interfaces, packages, constructors, function signatures, and for decomposing long or complex functions in talos-operator. Load before writing or proposing any new or changed Go API, including sketches and examples in chat, and whenever a function grows or a funlen, gocognit, nestif or argument-limit lint trips.
 ---
 
 # Go design
@@ -12,9 +12,11 @@ this skill turns it and the Go style guides into rules you can check.
 
 1. Read `docs/ARCHITECTURE.md` and the skill for the code you touch
    (`talos-reconciler`, `talos-adapters`, `reconciler-tdd`).
-2. Search for existing vocabulary before inventing names: `TalosUpgrader`,
+2. Search for existing vocabulary before inventing names: the
+   [Vocabulary](../../../docs/ARCHITECTURE.md#vocabulary) in
+   `docs/ARCHITECTURE.md`, and types such as `TalosUpgrader`,
    `ConfigBuilder`, `WorkloadClient`, `NodeInfo`, `NodeState`, `RetryError`,
-   `RejectedError`. Extend these; don't add parallel types.
+   `RejectedError`. Extend these; don't add parallel types or synonyms.
 3. Name the consumer. If no code calls it yet, don't design it.
 
 ## Interfaces
@@ -56,8 +58,14 @@ this skill turns it and the Go style guides into rules you can check.
 - No stutter: `talos.Client`, not `talos.TalosClient`.
 - No `Get` prefix on getters: `Version()`, not `GetVersion()`.
 - Initialisms keep their case: `NodeIP`, `TalosAPIURL`, `ID`.
-- Short names in small scopes (`c`, `n`, `err`), descriptive names for exported
-  and package-level identifiers.
+- A name's length matches its scope. One letter (`c`, `n`, `i`) only when
+  the whole scope fits in about ten lines; a loop body longer than that names
+  its variable (`machine`, not `m`).
+- Names say what, in the domain's words, not how: `ensureOSVersion`, not
+  `handleUpgrades`; `newWorkerNodeName`, not `surgeName`. Avoid `handle`,
+  `process`, `do`, `manage`, `data` and `info` in new names.
+- Qualify a name when two of a kind meet in one scope: `cpMachines` beside
+  workers, `targetVersion` beside the running `info.OSVersion`.
 
 ## Types and signatures
 
@@ -73,6 +81,77 @@ this skill turns it and the Go style guides into rules you can check.
 - No generics unless they remove real duplication across types today.
 - No goroutines or channels in reconcilers or adapters unless you can state who
   owns, stops, and collects errors from them.
+
+## Decomposing functions
+
+`funlen`, `gocognit`, `nestif` and revive's `argument-limit` and
+`file-length-limit` are smoke alarms. They say a function holds more than one
+idea; they don't say where to split it. The fix is to name the ideas and give
+each its own function, never to cut the function where the line count runs out.
+
+Rules:
+
+1. **Extract a concept, not a range of lines.** An extracted function has a
+   one-sentence doc comment that makes sense without its caller, and a name
+   from the domain vocabulary. If the best name is `…Rest`, `…Part2`,
+   `continue…`, `process…` or `handle…`, it is a cut, not a concept.
+2. **Observe, decide, act.** Reconciler logic splits into three kinds:
+   - *observe*: read cluster state, Talos, or the workload cluster (I/O,
+     returns domain values);
+   - *decide*: a pure function over those values that picks the next step
+     (no `ctx`, client, adapter, or status patch);
+   - *act*: one external mutation and its condition.
+   Most complexity belongs in *decide*, where a plain table test covers it.
+3. **A group of values that travels together is a type.** When several locals
+   are passed on together, or a function returns several flags the caller
+   switches on, name the group as a struct or a small enum
+   (`controlPlaneNode` is an example).
+4. **Each extracted function can be tested on its own.** If a test has to
+   rebuild the caller's state to reach it, it isn't a unit yet.
+5. **One level of abstraction per function.** A phase method reads like a
+   table of contents: calls and early returns, about ten steps, no inline
+   loops over details.
+6. **Plain steps over clever expressions.** A sort or condition with several
+   parts is a few `if` statements with a comment each, not a `cmp.Or` chain
+   or a nested closure.
+7. **Name the concepts before editing.** When a limit trips, list the
+   functions or types you will extract (name and one-line doc) first. Never
+   silence a limit with `//nolint`, and never add to the baseline in
+   `.golangci.yml`; shrink it when you refactor a baselined function.
+
+Signs of a cut rather than a concept:
+
+- more than four parameters, or the caller's locals passed through;
+- several `bool` returns, or a result the caller immediately switches on;
+- a function with one caller that means nothing except "the next part";
+- a new function in the same file that repeats the caller's parameter list.
+
+Example: `ensureControlPlaneOSVersion` (cognitive complexity 39).
+
+Wrong, a cut: the second half takes the first half's locals.
+
+```go
+pending, onTarget, installed, rebooted, done, res, err := r.collectControlPlanes(ctx, cluster, statusPatch, talosconfig, targetVersion)
+if done || err != nil {
+	return false, res, err
+}
+return r.continueControlPlaneUpgrade(ctx, statusPatch, talosconfig, kubeconfig, pending, onTarget, installed, rebooted, targetVersion)
+```
+
+Right, concepts: observe the nodes, decide the step in a pure function, act.
+
+```go
+// observeControlPlanes reads every control plane Machine's node from Talos.
+func (r *KubernetesClusterReconciler) observeControlPlanes(ctx context.Context, cluster *v1.KubernetesCluster, talosconfig []byte) ([]observedControlPlane, error)
+
+// nextControlPlaneStep decides what the upgrade does next from the observed
+// nodes, the install record, and the target version. Pure.
+func nextControlPlaneStep(nodes []observedControlPlane, record *v1.KubernetesClusterUpgradeStatus, targetVersion string) controlPlaneStep
+```
+
+The phase method then reads: observe, decide, check etcd if the step takes a
+node down, and call the existing act function (`drainAndUpgradeControlPlane`,
+`rebootControlPlane`, `finishControlPlane`) for the step.
 
 ## Worked example: Talos access for the upgrade phase
 
@@ -131,3 +210,8 @@ Answer every question; if one fails, redesign first.
 - [ ] Any state captured that the architecture says is passed per call?
 - [ ] Did I reuse existing domain types instead of inventing parallel ones?
 - [ ] Is there a simpler version with fewer types or less indirection?
+- [ ] Does every function do one thing that its doc comment states in one
+      sentence, without referring to its caller?
+- [ ] Is decision logic a pure function, separate from I/O and mutations?
+- [ ] Any function with more than four parameters, or several flag returns?
+- [ ] Do new names come from the Vocabulary, with no new synonyms?

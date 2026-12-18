@@ -1,6 +1,9 @@
 version: "2"
 run:
   allow-parallel-runners: true
+issues:
+  # Report every issue on a line, so fixing one limit doesn't reveal another.
+  uniq-by-line: false
 linters:
   default: none
   enable:
@@ -8,7 +11,9 @@ linters:
     - depguard
     - dupl
     - errcheck
+    - funlen
     - ginkgolinter
+    - gocognit
     - goconst
     - gocyclo
     - govet
@@ -17,6 +22,7 @@ linters:
     - modernize
     - misspell
     - nakedret
+    - nestif
     - prealloc
     - revive
     - staticcheck
@@ -25,6 +31,17 @@ linters:
     - unused
     - logcheck
   settings:
+    # Complexity limits are smoke alarms, not targets: when one trips, extract
+    # named concepts (observe, decide, act), never cut a function in half.
+    # See "Decomposing functions" in .github/skills/go-design/SKILL.md.
+    funlen:
+      lines: 60
+      statements: 40
+      ignore-comments: true
+    gocognit:
+      min-complexity: 15
+    nestif:
+      min-complexity: 4
     custom:
       logcheck:
         type: "module"
@@ -71,6 +88,15 @@ linters:
       rules:
         - name: comment-spacings
         - name: import-shadowing
+        # A cut function passes the caller's local state along; five is
+        # enough for ctx, the object, the status patch and two inputs.
+        - name: argument-limit
+          arguments: [5]
+        - name: file-length-limit
+          arguments:
+            - max: 400
+              skipComments: true
+              skipBlankLines: true
     modernize:
       disable:
         - omitzero
@@ -84,6 +110,44 @@ linters:
           - dupl
           - lll
         path: internal/*
+      # Table-driven tests are long by nature; their logic is still limited.
+      - linters:
+          - funlen
+        path: _test\.go
+      # Kubebuilder scaffold: linear wiring only.
+      - linters:
+          - funlen
+        path: cmd/main\.go
+      # Debt baseline: code written before the complexity limits. Remove an
+      # entry when its function or file is refactored; never add one.
+      - linters: [gocognit]
+        path: internal/controller/vitistack/kubernetescluster_controller\.go
+        text: Reconcile`
+      - linters: [funlen, gocognit]
+        path: internal/controller/vitistack/upgrade_controlplanes\.go
+        text: ensureControlPlaneOSVersion
+      - linters: [revive]
+        path: internal/controller/vitistack/upgrade_controlplanes\.go
+        text: argument-limit
+        source: ^func \(r \*KubernetesClusterReconciler\) (ensureControlPlaneOSVersion|drainAndUpgradeControlPlane)\(
+      - linters: [funlen, gocognit]
+        path: internal/controller/vitistack/upgrade_workers\.go
+        text: ensureWorkerOSVersion
+      - linters: [gocognit]
+        path: internal/talos/upgrade\.go
+        text: Upgrade`
+      - linters: [gocognit]
+        path: internal/controller/vitistack/errors_test\.go
+        text: TestErrorResult`
+      - linters: [gocognit]
+        path: internal/controller/vitistack/kubernetescluster_controller_unit_test\.go
+        text: TestReconcileActsOnlyOnClustersManagedByV2`
+      - linters: [gocognit, revive]
+        path: internal/controller/vitistack/upgrade_controlplanes_test\.go
+        text: (TestEnsureOSVersion`|file-length-limit)
+      - linters: [gocognit, revive]
+        path: internal/controller/vitistack/upgrade_workers_test\.go
+        text: (TestEnsureWorkerOSVersion`|file-length-limit)
     paths:
       - third_party$
       - builtin$
