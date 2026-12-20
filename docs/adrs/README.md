@@ -34,3 +34,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0019](0019-declared-installer-image.md) | The installer image comes from the declared image, not the node |
 | [0020](0020-automated-fleet-migration.md) | The operator migrates existing clusters, not a manual cleanup |
 | [0021](0021-standard-secret-names.md) | Cluster Secrets use the proposal's standard names |
+| [0022](0022-install-record-on-talosconfig.md) | The install record lives on the Machine's TalosConfig, written by the cluster provider |

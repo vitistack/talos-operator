@@ -44,8 +44,8 @@ in `vitistack/common`, with its NodePool amendment (branch
 - [x] Add an envtest spec for the rolling upgrade, including `status.upgrade` field ownership.
 - [ ] Rename the condition `TalosUpgrading` to `Upgrading`.
 - [ ] Set `ControlPlaneUpgraded` once every control plane runs the target and no install is recorded; NodePools gate on it.
-- [ ] Decide where the install record (boot ID) lives in v1alpha3; the proposal doesn't say. Assumed: the control plane's `TalosConfig.status`.
-- [ ] Move the install record there and drop `status.upgrade`.
+- [x] Decide where the install record lives in v1alpha3: the Machine's `TalosConfig.status.install`, written by the cluster provider (ADR 0022).
+- [ ] Move the install record to `TalosConfig.status.install` and drop `status.upgrade`.
 - [ ] Honour `spec.paused`.
 
 ## Workers: NodePool and MachineSet controllers

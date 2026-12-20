@@ -116,7 +116,7 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 | install | Write a new OS version to a node's disk (Talos `Upgrade` API); it runs only after a reboot | `Upgrade`, "Installed Talos …" |
 | reboot | Boot a node into the installed version | `Reboot` |
 | upgrade | The whole in-place sequence for a control plane: drain, install, reboot, uncordon | `ensureControlPlaneOSVersion` |
-| install record | `status.upgrade`: the Machine, boot ID, and version of an install that hasn't booted yet | `upgStatus` |
+| install record | The Machine, boot ID, and version of an install that hasn't booted yet: `status.upgrade` in v1alpha1, `TalosConfig.status.install` in v1alpha3 (ADR 0022) | `upgStatus` |
 | boot ID | Changes on every boot; tells "still going down" from "booted again" | `NodeInfo.BootID` |
 | rollback | A node booted a version other than the one installed | `RejectedError`, `FatalError` |
 | surge Machine | v1alpha1 worker code: a new worker Machine created to replace an outdated one. v1alpha3: a Machine of the new MachineSet | `surge`, `surgeMachine` |
@@ -209,8 +209,9 @@ these steps.
   Until the boot ID changes the node is still going down, even if it reports
   running and ready. A new boot on any other version than the one installed
   means Talos rolled back: `FatalError`, and the node stays cordoned.
-- The install record is `status.upgrade` in v1alpha1; where it lives in
-  v1alpha3 (`TalosConfig.status` is the assumption) is open.
+- The install record is `status.upgrade` in v1alpha1. In v1alpha3 it moves to
+  the Machine's `TalosConfig.status.install`, written by the cluster provider
+  (ADR 0022). Only in-place upgrades need it; replaced Machines never get one.
 - Drain and uncordon go by `NodeInfo.NodeName`, the hostname Talos registers
   as the Kubernetes Node name, never by the `Machine` name.
 - The installer image is built from the declared image (factory, platform,
