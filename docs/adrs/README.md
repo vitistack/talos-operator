@@ -25,13 +25,15 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0010](0010-etcd-health-gate.md) | Gate control plane steps on etcd as every node sees it |
 | [0011](0011-non-blocking-drain.md) | Drain control planes too, one eviction request per pod per pass |
 | [0012](0012-v2-owns-worker-machines.md) | v2 owns worker Machines on annotated clusters (superseded by 0016) |
-| [0013](0013-worker-surge-machine.md) | Surge Machine is a sanitized clone, paired by annotation |
+| [0013](0013-worker-surge-machine.md) | Surge Machine is a sanitized clone, paired by annotation (superseded by 0023) |
 | [0014](0014-worker-replace-flow.md) | Replace one worker at a time, after the control planes (superseded by 0017) |
 | [0015](0015-worker-node-config.md) | New workers get v1's per-node config, endpoint from worker.yaml (superseded by 0018) |
 | [0016](0016-v2-acts-only-on-annotated-clusters.md) | v2 acts only on annotated clusters; others lose its finalizer |
-| [0017](0017-worker-replacement-never-below-n.md) | Never fewer workers than before; a deleting old worker ends its replacement |
+| [0017](0017-worker-replacement-never-below-n.md) | Never fewer workers than before; a deleting old worker ends its replacement (superseded by 0023) |
 | [0018](0018-worker-links-by-alias.md) | New workers select links by alias, not kernel name |
 | [0019](0019-declared-installer-image.md) | The installer image comes from the declared image, not the node |
 | [0020](0020-automated-fleet-migration.md) | The operator migrates existing clusters, not a manual cleanup |
 | [0021](0021-standard-secret-names.md) | Cluster Secrets use the proposal's standard names |
 | [0022](0022-install-record-on-talosconfig.md) | The install record lives on the Machine's TalosConfig, written by the cluster provider |
+| [0023](0023-nodepool-rollout-strategy.md) | Workers roll out through NodePool and MachineSet, by the pool's strategy |
+| [0024](0024-template-edits-apply-on-upgrade.md) | Bootstrap template edits apply with the next upgrade |

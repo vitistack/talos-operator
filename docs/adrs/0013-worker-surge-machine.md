@@ -1,6 +1,6 @@
 # 0013: Surge Machine is a sanitized clone, paired by annotation
 
-Accepted, 2026-12.
+Superseded by 0023.
 
 **Context:** v2 doesn't build Machines from the node pool spec yet. Later
 passes must find the replacement pair, and a random name can't be derived.

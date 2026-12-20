@@ -2,8 +2,8 @@
 
 Iteration 1 upgrades the Talos version of existing clusters: control planes in
 place, workers replaced through the NodePool and MachineSet controllers, which
-we build in talos-operator (`InPlaceUpdates=False`, `maxSurge: 1`,
-`maxUnavailable: 0`). The accepted
+we build in talos-operator (NodePool strategy default `type: Replace`,
+`maxSurge: 1`, `maxUnavailable: 1`; `InPlace` is a per-pool opt-in). The accepted
 [v1alpha3 proposal](https://github.com/vitistack/common/tree/main/docs/proposal-v1alpha3)
 in `vitistack/common`, with its NodePool amendment (branch
 `amend-proposal-with-nodepool`), wins on conflicts. Design decisions are in
@@ -68,15 +68,18 @@ Types (in `vitistack/common`, branch `implement-v1alpha3`):
 
 - [x] v1alpha3 `KubernetesCluster` and `Machine` types.
 - [ ] Finish the v1alpha1 conversion (KubernetesCluster, Machine, raw `status.legacy`) and test it against a live API server.
-- [ ] Add the `NodePool` kind: template (machine class, bootstrap template ref, versions, labels, taints), `strategy{maxSurge, maxUnavailable}`, `/scale`, status (`replicas`, `readyReplicas`, `updatedReplicas`, `currentMachineSet`) and conditions `Accepted`, `Progressing`, `Ready`.
-- [ ] Add the `MachineSet` kind: `replicas`, selector, template; no strategy.
-- [ ] Rename the inline `NodePool`/`NodePoolStatus` Go types of `KubernetesCluster` (e.g. `ClusterNodePool`) so the kind can take the name.
+- [x] Add the `NodePool` kind: template (machine class, bootstrap template ref, versions, labels, taints), `strategy{maxSurge, maxUnavailable}`, `/scale`, status (`replicas`, `readyReplicas`, `updatedReplicas`, `currentMachineSet`) and conditions `Accepted`, `Progressing`, `Ready`.
+- [x] Add the `MachineSet` kind: `replicas`, selector, template; no strategy.
+- [x] Strategy source: `nodePools[].strategy` (`type: Replace | InPlace`, `maxSurge`, `maxUnavailable`) in the cluster spec, filled from the class's `defaults.nodePoolStrategy` when a cluster is created; the cluster provider copies it into `NodePool.spec.strategy` (CRD default 1/1 as the last fallback).
+- [x] Rename the inline `NodePool`/`NodePoolStatus` Go types of `KubernetesCluster` to `ClusterNodePool`/`ClusterNodePoolStatus` so the kind can take the name; the status entry names its NodePool.
 - [ ] Release `vitistack/common` and port talos-operator to v1alpha3 (className instead of provider, `spec.osVersion`, `status.addresses`, Machine conditions instead of phase).
 
 Talos bootstrap provider (in talos-operator):
 
 - [ ] Define `TalosConfig` and `TalosConfigTemplate` (`kubebuilder create api --group talos`) with the bootstrap contract status (`dataSecretName`, `dataFormat`, `image`, `versions`, conditions `Accepted`, `BootstrapReady`, `Applied`); a `TalosConfig` is owned by its Machine.
-- [ ] Report `InPlaceUpdates=False` on the classes we serve, so workers are replaced.
+- [ ] Report `InPlaceUpdates=False` on the classes we serve until in-place worker updates are implemented; workers are replaced by default anyway.
+- [ ] NodePool with `strategy.type: InPlace` whose class no longer reports `InPlaceUpdates=True`: stop with `Progressing=False`.
+- [ ] Make bootstrap configs from the class's current template only when a Machine is created or upgraded; a template edit alone changes nothing.
 - [ ] Deliver the `dataSecretName` Secret as nocloud user-data from kubevirt-operator (machine provider contract; other repository).
 
 NodePool controller:
@@ -98,13 +101,25 @@ Teardown and checks:
 - [ ] Add `DeleteNode` to the workload adapter for that finalizer.
 - [ ] Check that a new node runs the target version and its Kubernetes Node is ready before it counts as `Ready`.
 - [ ] Treat a new node on the wrong Talos version as a fatal error and leave the old MachineSet untouched.
-- [ ] Record the NodePool/MachineSet design in an ADR superseding 0013, 0014 and the fixed surge of 0017.
+- [x] Record the NodePool/MachineSet design and strategy in ADR 0023 (supersedes 0013, 0017) and template edits in ADR 0024.
 
 Tests and rig:
 
 - [ ] Envtest specs for a full replace rollout across both controllers, including scale during a rollout.
 - [ ] Add a fake machine provider in `hack/` that boots a QEMU VM for a new Machine with its bootstrap Secret as nocloud user-data.
 - [ ] Verify a full worker replacement live on the rig.
+
+## Admission webhook (KubernetesCluster)
+
+Scaffold with `kubebuilder create webhook --defaulting --programmatic-validation`
+for the external `KubernetesCluster` type; acts only on our classes.
+
+- [ ] Default: on create, copy every unset field from the class's `defaults`, including `nodePoolStrategy` into each pool without a `strategy`.
+- [ ] Reject a class not allowed for the cluster's namespace (`allowedNamespaces`).
+- [ ] Reject `strategy.type: InPlace` unless the class reports `InPlaceUpdates=True`.
+- [ ] Reject `strategy.type: InPlace` with `maxUnavailable` 0 or 0%.
+- [ ] Validate the `osVersion` format.
+- [ ] Unit tests per rule, and an envtest spec through a real API server.
 
 ## Correctness
 
@@ -127,7 +142,6 @@ Tests and rig:
 
 - [ ] Watch owned objects (NodePool: MachineSets; MachineSet: Machines) so rollout progress triggers a reconcile instead of a 15 s requeue.
 - [ ] Decide which Machine status address is the node's Talos API address.
-- [ ] Validate the `osVersion` format with a validating webhook.
 - [ ] Move the `vitistack.io/managed-by` annotation key to `vitistack/common`.
 - [ ] Release `vitistack/common` with the CRD changes and bump `go.mod`.
 - [ ] Release a trimmed v1 that leaves Machines of annotated clusters alone.

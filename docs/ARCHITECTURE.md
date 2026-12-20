@@ -122,7 +122,7 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 | surge Machine | v1alpha1 worker code: a new worker Machine created to replace an outdated one. v1alpha3: a Machine of the new MachineSet | `surge`, `surgeMachine` |
 | old Machine | v1alpha1 worker code: the worker Machine a surge Machine replaces | `old`, `vitistack.io/replaces` |
 | replace | Worker update that needs new Machines: bring up the new one, wait until it is ready, drain and delete the old one. v1alpha3: through a new MachineSet | `replacement`, `ensureWorkerOSVersion` |
-| in place | v1alpha3 worker update that keeps the Machines: the bootstrap provider applies the new config. Talos reports `InPlaceUpdates=False`, so Talos workers are replaced | |
+| in place | Update that keeps the Machines. Always for control planes; for a worker pool only with `strategy.type: InPlace`, which needs `InPlaceUpdates=True` on the class | |
 | drain, cordon, uncordon | Kubernetes Node operations through `WorkloadClient`, respecting PDBs | `Drain`, `Uncordon` |
 | phase | One ordered step of a pass (see Reconcile pipeline) | `ensure<Thing>` methods |
 | pass | One call of `Reconcile`; does at most one external mutation | |
@@ -183,7 +183,8 @@ KubernetesCluster --(cluster provider: this reconciler)--> control-plane Machine
   down) within `strategy.maxSurge`/`maxUnavailable`; takes a new Kubernetes
   version only after `ControlPlaneUpgraded=True`; writes `WorkersReady`.
 - **MachineSet controller:** creates a bootstrap config (from the class's
-  worker template), then the Machine; on scale-down deletes not-`Ready`
+  current worker template; a template edit alone changes nothing, ADR 0024),
+  then the Machine; on scale-down deletes not-`Ready`
   Machines first, then the oldest.
 - `spec.paused` stops every controller from changing the cluster or its
   children.
@@ -227,8 +228,14 @@ forced), then deleted.
 - v1alpha1 code (interim, ADRs 0013, 0016, 0017): the surge Machine is an
   allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>`
   (at most 32 bytes) and annotated `vitistack.io/replaces: <old Machine>`.
-- v1alpha3: a replace through a new MachineSet, as above. The fixed surge of
-  one becomes the NodePool strategy (`maxSurge: 1`, `maxUnavailable: 0`).
+- v1alpha3 (ADR 0023): a replace through a new MachineSet, as above. The fixed surge of
+  one becomes the NodePool strategy: the pool's `strategy` in the cluster
+  spec, else the class's `defaults.nodePoolStrategy` (copied at creation),
+  else `type: Replace`, `maxSurge: 1`, `maxUnavailable: 1`. Workers are
+  replaced by default; `type: InPlace` is a per-pool opt-in, rejected unless
+  the class reports `InPlaceUpdates=True`. Control planes are always in place.
+  Never fewer than n is `maxUnavailable: 0`,
+  which only works for replace: an in-place update takes the node out.
 
 ## Ownership & deletion
 

@@ -1,6 +1,6 @@
 # 0017: Never fewer workers than before; a deleting old worker ends its replacement
 
-Accepted, 2026-12.
+Superseded by 0023.
 
 **Context:** [0014](0014-worker-replace-flow.md) waited until the old Machine
 was gone, so one stuck deletion (kubevirt-operator finalizers) stopped every
