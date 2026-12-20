@@ -1,6 +1,7 @@
 package vitistack
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -483,6 +484,20 @@ func TestEnsureOSVersion(t *testing.T) {
 			wantReason:    reasonTransientError,
 		},
 		{
+			name: "earlier node waiting wins over a later node's read error",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: {State: NodeStateBooting, NodeName: cp0Node, BootID: bootID(cp0Node), OSVersion: oldTalosVersion},
+					cp2IP: running(cp2Node, oldTalosVersion),
+				},
+				nodeErrs: map[string]error{cp1IP: errBoom},
+			},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionTalosUpgrading,
+			wantReason:    reasonWaitingForNodes,
+		},
+		{
 			name: "kubeconfig missing from secret is an error",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
@@ -891,6 +906,19 @@ func (h recordingHandler) Handle(_ context.Context, r slog.Record) error {
 func (h recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h recordingHandler) WithGroup(string) slog.Handler      { return h }
 
+type partialNodeTalos struct {
+	*fakeTalos
+	nodeIP string
+	err    error
+}
+
+func (f *partialNodeTalos) Node(ctx context.Context, config []byte, ip string) (NodeInfo, error) {
+	if ip == f.nodeIP && f.err != nil {
+		return f.nodes[ip], f.err
+	}
+	return f.fakeTalos.Node(ctx, config, ip)
+}
+
 // A rollback while the spec still asks for the installed version is fatal and
 // visible in the condition. Once the spec has moved on, the node is upgraded
 // again, so the rollback would go unnoticed without a warning.
@@ -901,28 +929,50 @@ func TestEnsureOSVersionWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 		name       string
 		running    string
 		recordBoot string
-		wantWarn   bool
+		// cp0NotReady blocks the pass at a node before the recorded cp1.
+		cp0NotReady bool
+		cp1NotReady bool
+		installed   string
+		readErr     error
+		wantWarn    bool
 	}{
 		{name: "rolled back", running: oldTalosVersion, recordBoot: previousBootID, wantWarn: true},
+		{name: "rolled back while an earlier node is not ready", running: oldTalosVersion, recordBoot: previousBootID, cp0NotReady: true, wantWarn: true},
 		{name: "booted the earlier target", running: earlierTalosVersion, recordBoot: previousBootID},
+		// Talos may still fall back until the node is ready.
+		{name: "rolled back, not ready yet", running: oldTalosVersion, recordBoot: previousBootID, cp1NotReady: true},
+		// A rollback of the current target is fatal, not a warning.
+		{name: "rolled back the current target", running: oldTalosVersion, recordBoot: previousBootID, installed: testTargetVersion},
+		{
+			name:       "failed read cannot establish rollback",
+			running:    oldTalosVersion,
+			recordBoot: previousBootID,
+			readErr:    errors.New("could not complete node observation"),
+		},
 		// Right after Reboot the old boot still reports the old version.
-		{name: "not rebooted yet", running: oldTalosVersion, recordBoot: bootID(cp0Node)},
+		{name: "not rebooted yet", running: oldTalosVersion, recordBoot: bootID(cp1Node)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			cp0Info := running(cp0Node, testTargetVersion)
+			cp0Info.Ready = !tt.cp0NotReady
+			cp1Info := running(cp1Node, tt.running)
+			cp1Info.Ready = !tt.cp1NotReady
+			installed := cmp.Or(tt.installed, earlierTalosVersion)
+			talos := &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: cp0Info,
+				cp1IP: cp1Info,
+				cp2IP: running(cp2Node, testTargetVersion),
+			}}
 			r := &KubernetesClusterReconciler{
-				Client: fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(controlPlanes()...).Build(),
-				Talos: &fakeTalos{nodes: map[string]NodeInfo{
-					cp0IP: running(cp0Node, tt.running),
-					cp1IP: running(cp1Node, testTargetVersion),
-					cp2IP: running(cp2Node, testTargetVersion),
-				}},
+				Client:   fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(controlPlanes()...).Build(),
+				Talos:    &partialNodeTalos{fakeTalos: talos, nodeIP: cp1IP, err: tt.readErr},
 				Workload: &fakeWorkload{},
 			}
 			cluster := testCluster()
-			cluster.Status.Upgrade = &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: tt.recordBoot, OSVersion: earlierTalosVersion}
+			cluster.Status.Upgrade = &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp1, BootID: tt.recordBoot, OSVersion: installed}
 			statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
 			if err != nil {
 				t.Fatal(err)
@@ -930,8 +980,13 @@ func TestEnsureOSVersionWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 			var records []slog.Record
 			ctx := logr.NewContext(t.Context(), logr.FromSlogHandler(recordingHandler{records: &records}))
 
-			if _, err := r.ensureOSVersion(ctx, cluster, statusPatch, testTargetVersion); err != nil {
-				t.Fatal(err)
+			_, err = r.ensureOSVersion(ctx, cluster, statusPatch, testTargetVersion)
+			wantErr := tt.readErr
+			if tt.installed == testTargetVersion {
+				wantErr = reconcile.TerminalError(nil)
+			}
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("err = %v, want %v", err, wantErr)
 			}
 
 			warned := slices.ContainsFunc(records, func(r slog.Record) bool { return r.Level == slog.LevelWarn })
@@ -1039,5 +1094,179 @@ func TestEnsureOSVersionRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 	}
 	if want := []string{cp0IP, cp0IP}; !slices.Equal(talos.rebooted, want) {
 		t.Errorf("rebooted = %v, want %v", talos.rebooted, want)
+	}
+}
+
+// nextControlPlaneStep gates every action on all control planes being up, in
+// name order, so the first blocking node is what the condition reports.
+func TestNextControlPlaneStep(t *testing.T) {
+	t.Parallel()
+
+	node := func(name, ip string, info NodeInfo) controlPlaneNode {
+		return controlPlaneNode{name: name, ip: ip, info: info}
+	}
+	notReady := func(info NodeInfo) NodeInfo {
+		info.Ready = false
+		return info
+	}
+	rebooting := func(info NodeInfo) NodeInfo {
+		info.State = NodeStateRebooting
+		return info
+	}
+	errRead := &stepError{Reason: reasonNodeUnreachable, Message: "Could not read the state of control plane node " + cp1, Err: errors.New("unavailable")}
+	unreadable := controlPlaneNode{name: cp1, ip: cp1IP, readErr: errRead}
+	onTarget := []controlPlaneNode{
+		node(cp0, cp0IP, running(cp0Node, testTargetVersion)),
+		node(cp1, cp1IP, running(cp1Node, testTargetVersion)),
+		node(cp2, cp2IP, running(cp2Node, testTargetVersion)),
+	}
+	rollback := &RejectedError{Message: "Control plane node " + cp0 + " booted Talos " + oldTalosVersion + " instead of " + testTargetVersion + "; Talos rolled back the upgrade"}
+	installedOn := func(boot, version string) *vitistackv1alpha1.KubernetesClusterUpgradeStatus {
+		return &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: cp0, BootID: boot, OSVersion: version}
+	}
+
+	tests := []struct {
+		name      string
+		nodes     []controlPlaneNode
+		upgStatus *vitistackv1alpha1.KubernetesClusterUpgradeStatus
+
+		wantAction controlPlaneAction
+		wantNode   string
+		wantReason string
+		wantErr    error
+	}{
+		{
+			name:       "no control plane machines",
+			wantAction: waitForControlPlanes,
+			wantReason: reasonWaitingForNodes,
+		},
+		{
+			name:       "machine without IP",
+			nodes:      []controlPlaneNode{{name: cp0}, onTarget[1], onTarget[2]},
+			wantAction: waitForControlPlanes,
+			wantReason: reasonWaitingForNodes,
+		},
+		{
+			name:       "node not ready",
+			nodes:      []controlPlaneNode{onTarget[0], node(cp1, cp1IP, notReady(running(cp1Node, testTargetVersion))), onTarget[2]},
+			wantAction: waitForControlPlanes,
+			wantReason: reasonWaitingForNodes,
+		},
+		{
+			name:       "node unreadable",
+			nodes:      []controlPlaneNode{onTarget[0], unreadable, onTarget[2]},
+			wantAction: reportError,
+			wantErr:    errRead,
+		},
+		{
+			name:       "earlier node waits before a later unreadable node",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, notReady(running(cp0Node, testTargetVersion))), unreadable, onTarget[2]},
+			wantAction: waitForControlPlanes,
+			wantReason: reasonWaitingForNodes,
+		},
+		{
+			name:       "installed node leaving its recorded boot",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, rebooting(running(cp0Node, oldTalosVersion))), onTarget[1], onTarget[2]},
+			upgStatus:  installedOn(bootID(cp0Node), testTargetVersion),
+			wantAction: waitForControlPlanes,
+			wantReason: reasonRebootingNode,
+		},
+		{
+			name:       "rolled back",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, running(cp0Node, oldTalosVersion)), onTarget[1], onTarget[2]},
+			upgStatus:  installedOn(previousBootID, testTargetVersion),
+			wantAction: reportError,
+			wantErr:    rollback,
+		},
+		{
+			name:       "rolled back, running but not ready",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, notReady(running(cp0Node, oldTalosVersion))), onTarget[1], onTarget[2]},
+			upgStatus:  installedOn(previousBootID, testTargetVersion),
+			wantAction: reportError,
+			wantErr:    rollback,
+		},
+		{
+			name:       "rollback before a later unreadable node",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, running(cp0Node, oldTalosVersion)), unreadable, onTarget[2]},
+			upgStatus:  installedOn(previousBootID, testTargetVersion),
+			wantAction: reportError,
+			wantErr:    rollback,
+		},
+		{
+			name:       "rebooted node on a new boot not yet running",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, rebooting(running(cp0Node, testTargetVersion))), onTarget[1], onTarget[2]},
+			upgStatus:  installedOn(previousBootID, testTargetVersion),
+			wantAction: waitForControlPlanes,
+			wantReason: reasonWaitingForNodes,
+		},
+		{
+			name:       "all on target",
+			nodes:      onTarget,
+			wantAction: reportUpgraded,
+		},
+		{
+			name:       "rebooted into target",
+			nodes:      onTarget,
+			upgStatus:  installedOn(previousBootID, testTargetVersion),
+			wantAction: uncordonUpgraded,
+			wantNode:   cp0,
+		},
+		{
+			name:       "rebooted while another node is not ready",
+			nodes:      []controlPlaneNode{onTarget[0], onTarget[1], node(cp2, cp2IP, notReady(running(cp2Node, oldTalosVersion)))},
+			upgStatus:  installedOn(previousBootID, testTargetVersion),
+			wantAction: waitForControlPlanes,
+			wantReason: reasonWaitingForNodes,
+		},
+		{
+			name:       "installed, not rebooted",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, running(cp0Node, oldTalosVersion)), onTarget[1], onTarget[2]},
+			upgStatus:  installedOn(bootID(cp0Node), testTargetVersion),
+			wantAction: rebootInstalled,
+			wantNode:   cp0,
+		},
+		{
+			name:       "installed another target",
+			nodes:      []controlPlaneNode{node(cp0, cp0IP, running(cp0Node, oldTalosVersion)), onTarget[1], onTarget[2]},
+			upgStatus:  installedOn(bootID(cp0Node), earlierTalosVersion),
+			wantAction: installTargetVersion,
+			wantNode:   cp0,
+		},
+		{
+			name:       "installed another target on a node running the target",
+			nodes:      onTarget,
+			upgStatus:  installedOn(bootID(cp0Node), earlierTalosVersion),
+			wantAction: reportUpgraded,
+		},
+		{
+			name: "first outdated node in name order",
+			nodes: []controlPlaneNode{
+				onTarget[0],
+				node(cp1, cp1IP, running(cp1Node, oldTalosVersion)),
+				node(cp2, cp2IP, running(cp2Node, oldTalosVersion)),
+			},
+			wantAction: installTargetVersion,
+			wantNode:   cp1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := nextControlPlaneStep(tt.nodes, tt.upgStatus, testTargetVersion)
+
+			if got.action != tt.wantAction {
+				t.Errorf("action = %d, want %d", got.action, tt.wantAction)
+			}
+			if got.node.name != tt.wantNode {
+				t.Errorf("node = %q, want %q", got.node.name, tt.wantNode)
+			}
+			if got.reason != tt.wantReason {
+				t.Errorf("reason = %q, want %q", got.reason, tt.wantReason)
+			}
+			if !reflect.DeepEqual(got.err, tt.wantErr) {
+				t.Errorf("err = %v, want %v", got.err, tt.wantErr)
+			}
+		})
 	}
 }

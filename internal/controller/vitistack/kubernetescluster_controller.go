@@ -210,7 +210,7 @@ func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kuber
 		})
 	}
 
-	done, res, err := r.ensureControlPlaneOSVersion(ctx, kubernetesCluster, statusPatch, talosconfig, kubeconfig, targetVersion)
+	done, res, err := r.ensureControlPlaneOSVersion(ctx, kubernetesCluster, statusPatch, credentials{talosconfig: talosconfig, kubeconfig: kubeconfig}, targetVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
 	}
