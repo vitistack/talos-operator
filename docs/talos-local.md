@@ -8,12 +8,14 @@ grounded in observed Talos behaviour.
 
 ## Why this works
 
-The control-plane upgrade phase reads only these from the management cluster:
-`KubernetesCluster`, `Machine`s (labels `vitistack.io/clusterid`,
-`vitistack.io/node-role`, `status.publicIPAddresses[0]`), and Secret
-`$SECRET_PREFIX<clusterId>` (keys `talosconfig`, `kube.config`; the prefix is
-empty by default, as in v1). All three are
-seeded by `hack/seed-talos-local.sh`; the Talos nodes are real.
+The control-plane upgrade phase reads only these from the management cluster
+(all v1alpha3): the `KubernetesClusterClass` naming this operator, the
+`KubernetesCluster`, its `Machine`s (labels `vitistack.io/cluster`,
+`vitistack.io/role`, the first `InternalIP` in `status.addresses`), each
+control plane's `TalosConfig` (named by `spec.bootstrap.configRef`; holds the
+install record), and Secrets `<cluster>-talos-secrets` (key `talosconfig`) and
+`<cluster>-kubeconfig` (key `kubeconfig`). All are seeded by
+`hack/seed-talos-local.sh`; the Talos nodes are real.
 
 ## Components
 
@@ -21,7 +23,7 @@ seeded by `hack/seed-talos-local.sh`; the Talos nodes are real.
 | --- | --- | --- |
 | Talos nodes | `sudo talosctl cluster create qemu` | Linux/KVM or Apple Silicon (HVF, vmnet). Docker can't upgrade. |
 | Management cluster | Kind (`KIND_EXPERIMENTAL_PROVIDER=nerdctl` works) | Only CRDs and seeded objects. |
-| CRDs | `make install-vitistack-crds` | Uses `go.work`, so a local `common` with `osVersion` works. |
+| CRDs | `make install-vitistack-crds install` | vitistack CRDs (via `go.work`, so a local `common` works) and our `talos.vitistack.io` CRDs. |
 | Operator | `make run` on host | Host reaches the QEMU bridge / vmnet directly. |
 | Image cache | local registry mirror (`--registry-mirror`) | Fast recreate and upgrade. |
 
@@ -32,16 +34,17 @@ seeded by `hack/seed-talos-local.sh`; the Talos nodes are real.
 - Talos nodes: done in `test/local/` (`talos-local.sh up|down|status|env`,
   `make talos-local-up|status|down`). The README there has the manual upgrade
   procedure and experiments.
-- Management cluster: create a Kind cluster, run `make install-vitistack-crds`,
-  then `hack/seed-talos-local.sh apply` (namespace, `KubernetesCluster`
-  annotated `vitistack.io/managed-by: talos-operator-v2`, one `Machine` per
-  node with the workers in pool `workers`, credentials Secret). No machine
-  provider runs, so a worker upgrade stops at `WaitingForSurgeNode` with the
-  surge `Machine` created. It ignores
+- Management cluster: create a Kind cluster, run
+  `make install-vitistack-crds install`, then `hack/seed-talos-local.sh apply`
+  (class, namespace, `KubernetesCluster` annotated
+  `vitistack.io/managed-by: talos-operator-v2`, one `Machine` per node with
+  the workers in pool `workers`, a `TalosConfig` per control plane, the two
+  credentials Secrets). Workers are not upgraded until the NodePool and
+  MachineSet controllers exist. It ignores
   `$KUBECONFIG` (the rig's `env` points it at the Talos cluster) and uses
   `SEED_KUBECONFIG`/`SEED_CONTEXT`. `make run` (in a shell without the rig's
   `env`, or with `KUBECONFIG` set to the management cluster), then
-  `hack/seed-talos-local.sh upgrade [version]` sets `spec.data.osVersion`;
+  `hack/seed-talos-local.sh upgrade [version]` sets `spec.osVersion`;
   `delete` removes it all.
 - Optional: a registry mirror container (nerdctl) to pre-pull installer images.
 
@@ -153,9 +156,9 @@ and closes the client.
 
 ### 4. Desired version source, done
 
-Reconcile upgrades to `spec.data.osVersion` and does nothing while it is
-empty. The field is on common's `expand-kc-crd` branch; use `go.work` until it
-is released ([crd-changes.md](crd-changes.md)).
+Reconcile upgrades to `spec.osVersion` and does nothing while it is
+empty. The field is on common's `implement-v1alpha3` branch; use `go.work`
+until it is released.
 
 ### 5. Live run and envtest
 

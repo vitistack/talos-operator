@@ -27,7 +27,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
+	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
+	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -61,19 +62,21 @@ var _ = BeforeSuite(func() {
 	ctx, cancel = context.WithCancel(logr.NewContext(context.TODO(), reconcileLogger))
 
 	var err error
-	err = vitistackv1alpha1.AddToScheme(scheme.Scheme)
+	err = vitistackv1alpha3.AddToScheme(scheme.Scheme)
+	Expect(err).NotTo(HaveOccurred())
+	err = talosv1alpha3.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
 
 	// +kubebuilder:scaffold:scheme
 
 	By("bootstrapping test environment")
-	// The CRDs live in vitistack/common; make test copies them out of the
-	// module version in go.mod.
+	// The vitistack CRDs live in vitistack/common; make test copies them out
+	// of the module version in go.mod. The talos CRDs are generated here.
 	crdDir := os.Getenv("COMMON_CRDS_DIR")
 	Expect(crdDir).NotTo(BeEmpty(), "COMMON_CRDS_DIR is not set; run make test or make common-crds")
 
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{crdDir},
+		CRDDirectoryPaths:     []string{crdDir, filepath.Join("..", "..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 	}
 

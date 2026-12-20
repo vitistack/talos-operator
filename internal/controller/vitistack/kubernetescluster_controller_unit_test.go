@@ -5,27 +5,25 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/go-logr/logr"
-	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
-	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
+	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
+	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
+	talosv1alpha3ac "github.com/vitistack/talos-operator/api/talos/v1alpha3/applyconfiguration/talos/v1alpha3"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
 	testNamespace     = "tenant"
-	testClusterID     = "c1"
-	testProvider      = "talos"
+	testClusterName   = "cluster"
+	testClassName     = "talos"
 	testTargetVersion = "v1.14.7"
-	testSecretPrefix  = "viticonfig-"
-	testK8sVersion    = "1.36.3"
 	oldTalosVersion   = "v1.13.5"
 	// earlierTalosVersion is a target the spec asked for before testTargetVersion.
 	earlierTalosVersion = "v1.14.0"
@@ -46,6 +44,11 @@ const (
 	cp0IP = "10.0.0.0"
 	cp1IP = "10.0.0.1"
 	cp2IP = "10.0.0.2"
+
+	// wrk0IP and otherCPIP belong to Machines the control plane upgrade must
+	// not touch: a worker and another cluster's control plane.
+	wrk0IP    = "10.0.1.0"
+	otherCPIP = "10.0.2.0"
 )
 
 // errAny matches any non-nil error in test tables.
@@ -153,57 +156,143 @@ func testCtx(t *testing.T) context.Context {
 func testScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := vitistackv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
+	for _, add := range []func(*runtime.Scheme) error{
+		clientgoscheme.AddToScheme, vitistackv1alpha3.AddToScheme, talosv1alpha3.AddToScheme,
+	} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return scheme
 }
 
-func testCluster() *vitistackv1alpha1.KubernetesCluster {
-	return &vitistackv1alpha1.KubernetesCluster{
-		Name: "cluster", Namespace: testNamespace, Generation: 1,
-		Annotations: map[string]string{vitistackv1alpha1.ManagedByAnnotation: managedByV2},
-		Spec: vitistackv1alpha1.KubernetesClusterSpec{
-			Cluster: vitistackv1alpha1.KubernetesClusterSpecData{ClusterId: testClusterID, Provider: testProvider},
+// testClient builds a fake client with objs that applies status like the API
+// server does for the kinds the reconciler writes status on.
+func testClient(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) client.WithWatch {
+	t.Helper()
+	return fake.NewClientBuilder().
+		WithScheme(testScheme(t)).
+		WithObjects(objs...).
+		WithStatusSubresource(&vitistackv1alpha3.KubernetesCluster{}, &talosv1alpha3.TalosConfig{}).
+		WithInterceptorFuncs(funcs).
+		Build()
+}
+
+func testCluster() *vitistackv1alpha3.KubernetesCluster {
+	return &vitistackv1alpha3.KubernetesCluster{
+		Name: testClusterName, Namespace: testNamespace, Generation: 1,
+		Annotations: map[string]string{managedByAnnotation: managedByV2},
+		Spec:        vitistackv1alpha3.KubernetesClusterSpec{ClassName: testClassName},
+	}
+}
+
+// testClass is a KubernetesClusterClass whose clusters controllerName reconciles.
+func testClass(name, controllerName string) *vitistackv1alpha3.KubernetesClusterClass {
+	return &vitistackv1alpha3.KubernetesClusterClass{
+		Name: name,
+		Spec: vitistackv1alpha3.KubernetesClusterClassSpec{
+			ClusterProvider: vitistackv1alpha3.ClusterProvider{ControllerName: controllerName},
 		},
 	}
 }
 
-func talosconfigSecret() *corev1.Secret {
+func talosSecrets() *corev1.Secret {
 	return &corev1.Secret{
-		Name: testClusterID, Namespace: testNamespace,
-		Data: map[string][]byte{
-			talosconfigKey: []byte("talosconfig"),
-			kubeconfigKey:  []byte("kubeconfig"),
-		},
+		Name: testClusterName + talosSecretsSuffix, Namespace: testNamespace,
+		Data: map[string][]byte{talosconfigKey: []byte("talosconfig")},
 	}
 }
 
-func machine(name, role, ip string) *vitistackv1alpha1.Machine {
-	m := &vitistackv1alpha1.Machine{
+func kubeconfigSecret() *corev1.Secret {
+	return &corev1.Secret{
+		Name: testClusterName + kubeconfigSecretSuffix, Namespace: testNamespace,
+		Data: map[string][]byte{kubeconfigKey: []byte("kubeconfig")},
+	}
+}
+
+// machine returns a Machine of the test cluster whose bootstrap names the
+// TalosConfig talosConfig(name) returns.
+func machine(name, role, ip string) *vitistackv1alpha3.Machine {
+	m := &vitistackv1alpha3.Machine{
 		Name:      name,
 		Namespace: testNamespace,
 		Labels: map[string]string{
-			vitistackv1alpha1.ClusterIdAnnotation: testClusterID,
-			vitistackv1alpha1.NodeRoleAnnotation:  role,
+			vitistackv1alpha3.ClusterLabel: testClusterName,
+			vitistackv1alpha3.RoleLabel:    role,
+		},
+		Spec: vitistackv1alpha3.MachineSpec{
+			ClassName: "local",
+			Bootstrap: &vitistackv1alpha3.Bootstrap{ConfigRef: vitistackv1alpha3.ObjectReference{
+				Group: talosv1alpha3.GroupVersion.Group, Kind: talosConfigKind, Name: name,
+			}},
 		},
 	}
 	if ip != "" {
-		m.Status.PublicIPAddresses = []string{ip}
+		m.Status.Addresses = []vitistackv1alpha3.MachineAddress{{Type: vitistackv1alpha3.MachineAddressInternalIP, Address: ip}}
 	}
 	return m
 }
 
+func talosConfig(name string) *talosv1alpha3.TalosConfig {
+	return &talosv1alpha3.TalosConfig{Name: name, Namespace: testNamespace}
+}
+
+// installRecord is the install recorded in the TalosConfig of a control plane
+// Machine.
+type installRecord struct {
+	machine, bootID, osVersion string
+}
+
+// seedRecord records an install in the TalosConfig of record.machine the way
+// the reconciler does, so its field manager owns the record and can drop it.
+func seedRecord(t *testing.T, c client.Client, record installRecord) {
+	t.Helper()
+	config := talosv1alpha3ac.TalosConfig(record.machine, testNamespace).WithStatus(talosv1alpha3ac.TalosConfigStatus().
+		WithInstall(talosv1alpha3ac.InstallStatus().WithBootID(record.bootID).WithOSVersion(record.osVersion)))
+	if err := c.Status().Apply(testCtx(t), config, StatusFieldOwner, client.ForceOwnership); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// installRecords returns the installs recorded in the TalosConfigs in c.
+func installRecords(t *testing.T, c client.Client) []installRecord {
+	t.Helper()
+	var configs talosv1alpha3.TalosConfigList
+	if err := c.List(testCtx(t), &configs); err != nil {
+		t.Fatal(err)
+	}
+	var records []installRecord
+	for _, config := range configs.Items {
+		if i := config.Status.Install; i != nil {
+			records = append(records, installRecord{machine: config.Name, bootID: i.BootID, osVersion: i.OSVersion})
+		}
+	}
+	return records
+}
+
+// without returns objs without the object of the given type and name.
+func without[T client.Object](objs []client.Object, name string) []client.Object {
+	return slices.DeleteFunc(slices.Clone(objs), func(o client.Object) bool {
+		_, ok := o.(T)
+		return ok && o.GetName() == name
+	})
+}
+
+// controlPlanes returns the test cluster's class, credentials, three control
+// plane Machines with their TalosConfigs, a worker, and a control plane of
+// another cluster. The upgrade must leave the last two alone.
 func controlPlanes() []client.Object {
+	other := machine("other-cp-0", vitistackv1alpha3.RoleControlPlane, otherCPIP)
+	other.Labels[vitistackv1alpha3.ClusterLabel] = "other"
 	return []client.Object{
-		talosconfigSecret(),
-		machine(cp2, controlPlaneRole, cp2IP),
-		machine(cp0, controlPlaneRole, cp0IP),
-		machine(cp1, controlPlaneRole, cp1IP),
-		machine("worker-0", workerRole, wrk0IP),
+		testClass(testClassName, clusterProviderName),
+		talosSecrets(),
+		kubeconfigSecret(),
+		machine(cp2, vitistackv1alpha3.RoleControlPlane, cp2IP), talosConfig(cp2),
+		machine(cp0, vitistackv1alpha3.RoleControlPlane, cp0IP), talosConfig(cp0),
+		machine(cp1, vitistackv1alpha3.RoleControlPlane, cp1IP), talosConfig(cp1),
+		machine("worker-0", vitistackv1alpha3.RoleWorker, wrk0IP), talosConfig("worker-0"),
+		other, talosConfig(other.Name),
 	}
 }
 
@@ -217,14 +306,6 @@ const previousBootID = "previous-boot"
 // bootID is the boot ID running gives a node.
 func bootID(nodeName string) string {
 	return nodeName + "-boot"
-}
-
-// upgradeStatus returns the upgrade status recorded in the patch.
-func upgradeStatus(ac *vitistackv1alpha1ac.KubernetesClusterUpgradeStatusApplyConfiguration) *vitistackv1alpha1.KubernetesClusterUpgradeStatus {
-	if ac == nil {
-		return nil
-	}
-	return &vitistackv1alpha1.KubernetesClusterUpgradeStatus{Machine: *ac.Machine, BootID: *ac.BootID, OSVersion: *ac.OSVersion}
 }
 
 func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
@@ -253,14 +334,8 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 
 			cluster := testCluster()
 			cluster.Finalizers = []string{finalizerName}
-			cluster.Spec.Cluster.OSVersion = tt.osVersion
-			// Without workers the pass ends once the control planes converge.
-			objs := slices.DeleteFunc(controlPlanes(), func(o client.Object) bool { return o.GetName() == "worker-0" })
-			c := fake.NewClientBuilder().
-				WithScheme(testScheme(t)).
-				WithObjects(append(objs, cluster)...).
-				WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
-				Build()
+			cluster.Spec.OSVersion = tt.osVersion
+			c := testClient(t, interceptor.Funcs{}, append(controlPlanes(), cluster)...)
 			talos := &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, tt.running),
 				cp1IP: running(cp1Node, tt.running),
@@ -282,126 +357,46 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 	}
 }
 
-func TestEnsureOSVersionReadsSecretWithConfiguredPrefix(t *testing.T) {
+// The class's cluster provider decides which operator reconciles a cluster.
+// Clusters of other providers get no finalizer and no status from us, and
+// lose ours.
+func TestMachineIP(t *testing.T) {
 	t.Parallel()
 
-	secret := talosconfigSecret()
-	secret.Name = testSecretPrefix + testClusterID
-	objs := append(controlPlanes()[1:], secret)
-	talos := &fakeTalos{nodes: map[string]NodeInfo{
-		cp0IP: running(cp0Node, oldTalosVersion),
-		cp1IP: running(cp1Node, oldTalosVersion),
-		cp2IP: running(cp2Node, oldTalosVersion),
-	}}
-	r := &KubernetesClusterReconciler{
-		Client:   fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objs...).Build(),
-		Talos:    talos,
-		Workload: &fakeWorkload{},
-		Config:   ControllerConfig{SecretPrefix: testSecretPrefix},
+	tests := []struct {
+		name      string
+		addresses []vitistackv1alpha3.MachineAddress
+		want      string
+	}{
+		{name: "no addresses"},
+		{
+			name: "first internal address",
+			addresses: []vitistackv1alpha3.MachineAddress{
+				{Type: vitistackv1alpha3.MachineAddressHostname, Address: "cp-0"},
+				{Type: vitistackv1alpha3.MachineAddressExternalIP, Address: "192.0.2.1"},
+				{Type: vitistackv1alpha3.MachineAddressInternalIP, Address: cp0IP},
+				{Type: vitistackv1alpha3.MachineAddressInternalIP, Address: cp1IP},
+			},
+			want: cp0IP,
+		},
+		{
+			name:      "only an external address",
+			addresses: []vitistackv1alpha3.MachineAddress{{Type: vitistackv1alpha3.MachineAddressExternalIP, Address: "192.0.2.1"}},
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	cluster := testCluster()
-	statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {
-		t.Errorf("upgraded = %v, want %v", talos.upgraded, want)
+			m := machine(cp0, vitistackv1alpha3.RoleControlPlane, "")
+			m.Status.Addresses = tt.addresses
+			if got := machineIP(m); got != tt.want {
+				t.Errorf("machineIP = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
 // Until v1 is trimmed, v2 acts only on clusters handed to it by annotation.
 // Taking the annotation away hands the cluster back, so v2 releases its
 // finalizer; otherwise deleting the cluster would hang.
-func TestReconcileActsOnlyOnClustersManagedByV2(t *testing.T) {
-	t.Parallel()
-
-	const v1Finalizer = "kubernetescluster.vitistack.io/finalizer"
-	tests := []struct {
-		name           string
-		managedBy      string
-		finalizers     []string
-		deleting       bool
-		wantFinalizers []string
-	}{
-		{name: "unannotated cluster gets no finalizer", finalizers: []string{v1Finalizer}, wantFinalizers: []string{v1Finalizer}},
-		{name: "cluster managed by another operator gets no finalizer", managedBy: "talos-operator", wantFinalizers: nil},
-		{name: "unannotated cluster loses our finalizer", finalizers: []string{v1Finalizer, finalizerName}, wantFinalizers: []string{v1Finalizer}},
-		{name: "unannotated deleting cluster loses our finalizer", finalizers: []string{v1Finalizer, finalizerName}, deleting: true, wantFinalizers: []string{v1Finalizer}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			cluster := testCluster()
-			cluster.Annotations = nil
-			if tt.managedBy != "" {
-				cluster.Annotations = map[string]string{vitistackv1alpha1.ManagedByAnnotation: tt.managedBy}
-			}
-			cluster.Finalizers = tt.finalizers
-			if tt.deleting {
-				cluster.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
-			}
-			cluster.Spec.Cluster.OSVersion = testTargetVersion
-			c := fake.NewClientBuilder().
-				WithScheme(testScheme(t)).
-				WithObjects(append(controlPlanes(), cluster)...).
-				WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
-				Build()
-			talos := &fakeTalos{nodes: map[string]NodeInfo{
-				cp0IP: running(cp0Node, oldTalosVersion),
-				cp1IP: running(cp1Node, oldTalosVersion),
-				cp2IP: running(cp2Node, oldTalosVersion),
-			}}
-			r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}}
-
-			res, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if res != (ctrl.Result{}) {
-				t.Errorf("result = %+v, want none", res)
-			}
-			if len(talos.upgraded) != 0 {
-				t.Errorf("upgraded = %v, want none", talos.upgraded)
-			}
-			var got vitistackv1alpha1.KubernetesCluster
-			if err := c.Get(testCtx(t), client.ObjectKeyFromObject(cluster), &got); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(got.Finalizers, tt.wantFinalizers) {
-				t.Errorf("finalizers = %v, want %v", got.Finalizers, tt.wantFinalizers)
-			}
-		})
-	}
-}
-
-func TestReconcileDeletionRemovesOnlyOurFinalizer(t *testing.T) {
-	t.Parallel()
-
-	const v1Finalizer = "kubernetescluster.vitistack.io/finalizer"
-	cluster := testCluster()
-	cluster.Finalizers = []string{v1Finalizer, finalizerName}
-	cluster.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
-	c := fake.NewClientBuilder().
-		WithScheme(testScheme(t)).
-		WithObjects(cluster).
-		WithStatusSubresource(&vitistackv1alpha1.KubernetesCluster{}).
-		Build()
-	r := &KubernetesClusterReconciler{Client: c, Talos: &fakeTalos{}}
-
-	if _, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}); err != nil {
-		t.Fatal(err)
-	}
-
-	var got vitistackv1alpha1.KubernetesCluster
-	if err := c.Get(testCtx(t), client.ObjectKeyFromObject(cluster), &got); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{v1Finalizer}; !slices.Equal(got.Finalizers, want) {
-		t.Errorf("finalizers = %v, want %v", got.Finalizers, want)
-	}
-}

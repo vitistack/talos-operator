@@ -15,11 +15,11 @@ in `vitistack/common`, with its NodePool amendment (branch
 - [x] Define the consumer-owned `TalosUpgrader` and `WorkloadClient` interfaces in the controller package (ADR 0003).
 - [x] Report every failed step once through `stepError` and `errorResult` (ADR 0004).
 - [x] Enforce the package boundaries with depguard (ADR 0003).
-- [x] Keep upgrade state in `status.upgrade` and credentials only in Secrets (ADR 0007).
+- [x] Keep upgrade state out of Secrets; Secrets hold credentials only (ADR 0007).
 - [x] Build the local QEMU Talos rig in `test/local/talos-local.sh`.
-- [x] Seed the rig with a KubernetesCluster, Machines, and Secret using `hack/seed-talos-local.sh`.
-- [x] Read the desired version from `spec.data.osVersion` and do nothing when it is empty.
-- [x] Load the Secret name prefix from `SECRET_PREFIX` into `ControllerConfig`.
+- [x] Seed the rig with a class, KubernetesCluster, Machines, TalosConfigs, and Secrets using `hack/seed-talos-local.sh`.
+- [x] Read the desired version from `spec.osVersion` and do nothing when it is empty.
+- [x] Read credentials from `<cluster>-talos-secrets` (`talosconfig`) and `<cluster>-kubeconfig` (`kubeconfig`); `SECRET_PREFIX` is gone (ADR 0021).
 - [x] Poll only while an upgrade runs and rely on watches at rest.
 - [x] Write status with server-side apply and guard it with an envtest spec.
 
@@ -34,19 +34,19 @@ in `vitistack/common`, with its NodePool amendment (branch
 ## Control-plane upgrade
 
 - [x] Gate the upgrade on every control plane running and ready.
-- [x] Drain, install, and record the upgrade in `status.upgrade`, one node per pass (ADR 0002).
+- [x] Drain, install, and record the install, one node per pass (ADR 0002).
 - [x] Forfeit etcd leadership before the reboot (ADR 0008).
 - [x] Detect the finished reboot by a new boot ID (ADR 0009).
 - [x] Uncordon only the nodes we cordoned and clear the record in one pass (ADR 0006).
 - [x] Treat a rollback to the old version as a fatal error and leave the node cordoned.
 - [x] Block drain and reboot until every control plane sees a healthy etcd cluster (ADR 0010).
 - [x] Verify a full control-plane upgrade live on the rig.
-- [x] Add an envtest spec for the rolling upgrade, including `status.upgrade` field ownership.
-- [ ] Rename the condition `TalosUpgrading` to `Upgrading`.
+- [x] Add an envtest spec for the rolling upgrade, including install-record field ownership.
+- [x] Rename the condition `TalosUpgrading` to `Upgrading`.
 - [ ] Set `ControlPlaneUpgraded` once every control plane runs the target and no install is recorded; NodePools gate on it.
 - [x] Decide where the install record lives in v1alpha3: the Machine's `TalosConfig.status.install`, written by the cluster provider (ADR 0022).
-- [ ] Move the install record to `TalosConfig.status.install` and drop `status.upgrade`.
-- [ ] Honour `spec.paused`.
+- [x] Move the install record to `TalosConfig.status.install` and drop `status.upgrade`; a second record is a `FatalError`, a control plane without a `TalosConfig` waits.
+- [x] Honour `spec.paused` in the cluster provider: no external action while set; deletion and handback still run.
 
 ## Workers: NodePool and MachineSet controllers
 
@@ -54,10 +54,10 @@ A NodePool works like a Deployment, a MachineSet like a ReplicaSet (proposal
 §7). Both controllers live in talos-operator and stay OS-neutral
 (ARCHITECTURE principle 9) so they can move to `vitistack/common` later; they
 reconcile only objects labelled `vitistack.io/cluster-provider` with our
-provider. The v1alpha1 worker code in the cluster reconciler is frozen; the
-items marked "rework" move into the new controllers.
+provider. The v1alpha1 worker code was removed in the v1alpha3 port; the
+items marked "rework" carry its design into the new controllers.
 
-Done in v1alpha1:
+Done in v1alpha1 (code removed, design kept):
 
 - [x] Act only on clusters annotated `vitistack.io/managed-by: talos-operator-v2` and release the finalizer on all others (ADR 0016).
 - [x] Find the oldest outdated worker after all control planes have converged (ADR 0017). Rework: a Machine is outdated when its MachineSet is not the NodePool's current one.
@@ -72,11 +72,13 @@ Types (in `vitistack/common`, branch `implement-v1alpha3`):
 - [x] Add the `MachineSet` kind: `replicas`, selector, template; no strategy.
 - [x] Strategy source: `nodePools[].strategy` (`type: Replace | InPlace`, `maxSurge`, `maxUnavailable`) in the cluster spec, filled from the class's `defaults.nodePoolStrategy` when a cluster is created; the cluster provider copies it into `NodePool.spec.strategy` (CRD default 1/1 as the last fallback).
 - [x] Rename the inline `NodePool`/`NodePoolStatus` Go types of `KubernetesCluster` to `ClusterNodePool`/`ClusterNodePoolStatus` so the kind can take the name; the status entry names its NodePool.
-- [ ] Release `vitistack/common` and port talos-operator to v1alpha3 (className instead of provider, `spec.osVersion`, `status.addresses`, Machine conditions instead of phase).
+- [x] Port talos-operator to v1alpha3: class `clusterProvider.controllerName` instead of provider, `spec.osVersion`, labels from `vitistack/common`, the first `InternalIP` in `status.addresses`.
+- [ ] Release `vitistack/common` and bump `go.mod` (builds use `go.work` until then).
 
 Talos bootstrap provider (in talos-operator):
 
-- [ ] Define `TalosConfig` and `TalosConfigTemplate` (`kubebuilder create api --group talos`) with the bootstrap contract status (`dataSecretName`, `dataFormat`, `image`, `versions`, conditions `Accepted`, `BootstrapReady`, `Applied`); a `TalosConfig` is owned by its Machine.
+- [x] Define `TalosConfig` with `status.install` (`api/talos/v1alpha3`, ADR 0022).
+- [ ] Extend `TalosConfig` and add `TalosConfigTemplate` (`kubebuilder create api --group talos`) with the bootstrap contract status (`dataSecretName`, `dataFormat`, `image`, `versions`, conditions `Accepted`, `BootstrapReady`, `Applied`); a `TalosConfig` is owned by its Machine.
 - [ ] Report `InPlaceUpdates=False` on the classes we serve until in-place worker updates are implemented; workers are replaced by default anyway.
 - [ ] NodePool with `strategy.type: InPlace` whose class no longer reports `InPlaceUpdates=True`: stop with `Progressing=False`.
 - [ ] Make bootstrap configs from the class's current template only when a Machine is created or upgraded; a template edit alone changes nothing.
@@ -141,11 +143,12 @@ for the external `KubernetesCluster` type; acts only on our classes.
 ## Plumbing
 
 - [ ] Watch owned objects (NodePool: MachineSets; MachineSet: Machines) so rollout progress triggers a reconcile instead of a 15 s requeue.
-- [ ] Decide which Machine status address is the node's Talos API address.
+- [ ] Decide which Machine status address is the node's Talos API address (interim: the first `InternalIP`).
 - [ ] Move the `vitistack.io/managed-by` annotation key to `vitistack/common`.
 - [ ] Release `vitistack/common` with the CRD changes and bump `go.mod`.
 - [ ] Release a trimmed v1 that leaves Machines of annotated clusters alone.
-- [ ] Read credentials from the standard Secrets `<cluster>-kubeconfig`, `<cluster>-ca` and `<cluster>-talos-secrets`, owned by the KubernetesCluster, and drop `SECRET_PREFIX` (ADR 0021; after the migration).
+- [ ] Own the standard Secrets by the KubernetesCluster and use `<cluster>-ca` where needed (ADR 0021).
+- [ ] Watch `KubernetesClusterClass` so a class created after its clusters is picked up before the SyncPeriod.
 - [ ] Settle the key names inside the standard Secrets.
 
 ## Hygiene

@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
 # Seeds a management cluster (e.g. Kind) with the objects the operator reads
-# for the local Talos QEMU rig in test/local: a KubernetesCluster whose workers
-# talos-operator-v2 manages, one Machine per node, and the credentials Secret.
-# See docs/talos-local.md.
+# for the local Talos QEMU rig in test/local: a KubernetesClusterClass naming
+# this operator, a KubernetesCluster handed to talos-operator-v2, one Machine
+# per node (control planes with a TalosConfig), and the credentials Secrets.
+# The management cluster needs the vitistack and talos.vitistack.io CRDs
+# (make install-vitistack-crds install). See docs/talos-local.md.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rig="$here/../test/local/talos-local.sh"
 
 NAMESPACE="${SEED_NAMESPACE:-talos-local}"
-CLUSTER_ID="${SEED_CLUSTER_ID:-talos-local}"
+CLUSTER="${SEED_CLUSTER:-talos-local}"
+# Classes are cluster-scoped; one per seeded cluster keeps seeds apart.
+CLASS="${SEED_CLASS:-$CLUSTER}"
 # The rig's env command exports KUBECONFIG for the Talos cluster itself, so the
 # management cluster is never taken from $KUBECONFIG.
 MGMT_KUBECONFIG="${SEED_KUBECONFIG:-$HOME/.kube/config}"
 MGMT_CONTEXT="${SEED_CONTEXT:-}"
-# SECRET_PREFIX is the operator's own setting; run both with the same value.
-# The Secret keys must match internal/controller/vitistack.
-SECRET="${SECRET_PREFIX:-}$CLUSTER_ID"
+# The Secret names and keys must match internal/controller/vitistack (ADR 0021).
+TALOS_SECRET="$CLUSTER-talos-secrets"
+KUBECONFIG_SECRET="$CLUSTER-kubeconfig"
 # POOL is the node pool every rig worker belongs to.
 POOL="${SEED_POOL:-workers}"
 
@@ -25,15 +29,16 @@ usage() {
 Usage: $(basename "$0") <command>
 
 Commands:
-  apply              Create or update the namespace, KubernetesCluster, control
-                     plane and worker Machines, and Secret $SECRET
-  upgrade [version]  Set spec.data.osVersion (default: the rig's TO)
-  delete             Delete the namespace and everything seeded in it
+  apply              Create or update the class, namespace, KubernetesCluster,
+                     Machines, TalosConfigs, and Secrets $TALOS_SECRET
+                     and $KUBECONFIG_SECRET
+  upgrade [version]  Set spec.osVersion (default: the rig's TO)
+  delete             Delete the namespace, everything seeded in it, and the class
 
 Settings (environment, with defaults):
-  SEED_NAMESPACE=$NAMESPACE  SEED_CLUSTER_ID=$CLUSTER_ID  SEED_POOL=$POOL
-  SEED_KUBECONFIG=$MGMT_KUBECONFIG  SEED_CONTEXT=${MGMT_CONTEXT:-<current context>}
-  SECRET_PREFIX=${SECRET_PREFIX:-}  (same variable as the operator)
+  SEED_NAMESPACE=$NAMESPACE  SEED_CLUSTER=$CLUSTER  SEED_CLASS=$CLASS
+  SEED_POOL=$POOL  SEED_KUBECONFIG=$MGMT_KUBECONFIG
+  SEED_CONTEXT=${MGMT_CONTEXT:-<current context>}
   Rig settings (TALOS_LOCAL_*) are read through test/local/talos-local.sh env.
 EOF
 }
@@ -69,86 +74,94 @@ cmd_apply() {
 	read -ra cps <<<"$CP_IPS"
 	read -ra wrks <<<"${WORKER_IPS:-}"
 	if ((${#wrks[@]} > 0)); then
-		pools="[{name: $POOL, replicas: ${#wrks[@]}, version: \"$K8S\", provider: talos, machineClass: local, autoscaling: {enabled: false, minReplicas: ${#wrks[@]}, maxReplicas: ${#wrks[@]}, scalingRules: []}, metadata: {labels: {}, annotations: {}}, taint: [], storage: []}]"
+		pools="[{name: $POOL, replicas: ${#wrks[@]}}]"
 	fi
 
 	k apply -f - <<EOF
+apiVersion: vitistack.io/v1alpha3
+kind: KubernetesClusterClass
+metadata:
+  name: $CLASS
+spec:
+  clusterProvider:
+    controllerName: talos.vitistack.io/cluster
+---
 apiVersion: v1
 kind: Namespace
 metadata:
   name: $NAMESPACE
 ---
-apiVersion: vitistack.io/v1alpha1
+apiVersion: vitistack.io/v1alpha3
 kind: KubernetesCluster
 metadata:
-  name: $CLUSTER_ID
+  name: $CLUSTER
   namespace: $NAMESPACE
   annotations:
     vitistack.io/managed-by: talos-operator-v2
 spec:
-  data:
-    clusterUid: 00000000-0000-0000-0000-000000000001
-    clusterId: $CLUSTER_ID
-    provider: talos
-    datacenter: local
-    region: local
-    zone: local
-    project: local
-    workspace: local
-    workorder: local
-    environment: dev
-    networkNamespaceName: $NAMESPACE
-  topology:
-    version: "$K8S"
-    controlplane:
-      replicas: ${#cps[@]}
-      version: "$K8S"
-      provider: talos
-      machineClass: local
-      metadata: {labels: {}, annotations: {}}
-      storage: []
-    workers:
-      nodePools: $pools
+  className: $CLASS
+  version: "$K8S"
+  nodePools: $pools
 EOF
 
 	# The rig's kubeconfig and talosconfig may be root-owned files; kubectl
 	# only needs to read them.
-	k -n "$NAMESPACE" create secret generic "$SECRET" \
+	k -n "$NAMESPACE" create secret generic "$TALOS_SECRET" \
 		--from-file=talosconfig="$TALOSCONFIG" \
-		--from-file=kube.config="$KUBECONFIG" \
+		--dry-run=client -o yaml | k apply -f -
+	k -n "$NAMESPACE" create secret generic "$KUBECONFIG_SECRET" \
+		--from-file=kubeconfig="$KUBECONFIG" \
 		--dry-run=client -o yaml | k apply -f -
 
 	local i
 	for i in "${!cps[@]}"; do
-		seed_machine "cp-$i" control-plane "" "${cps[$i]}"
+		seed_machine "cp-$i" controlplane "${cps[$i]}"
+		seed_talosconfig "cp-$i"
 	done
 	for i in "${!wrks[@]}"; do
-		seed_machine "wrk-$i" worker "$POOL" "${wrks[$i]}"
+		seed_machine "wrk-$i" worker "${wrks[$i]}" "$POOL"
 	done
 
-	echo "Seeded $NAMESPACE/$CLUSTER_ID with ${#cps[@]} control planes and ${#wrks[@]} workers; start an upgrade with: $0 upgrade"
+	echo "Seeded $NAMESPACE/$CLUSTER with ${#cps[@]} control planes and ${#wrks[@]} workers; start an upgrade with: $0 upgrade"
 }
 
-# seed_machine <name> <role> <pool or ""> <ip> creates a Machine and sets the
-# IP a machine provider would report.
+# seed_machine <name> <role> <ip> [pool] creates a Machine and sets the
+# address a machine provider would report. Control planes name a TalosConfig
+# of the same name as their bootstrap config.
 seed_machine() {
-	local name="$1" role="$2" pool="$3" ip="$4"
+	local name="$1" role="$2" ip="$3" pool="${4:-}" labels bootstrap=""
+	labels="vitistack.io/cluster: $CLUSTER, vitistack.io/role: $role"
+	if [[ -n "$pool" ]]; then
+		labels="$labels, vitistack.io/pool: $pool"
+	fi
+	if [[ "$role" == controlplane ]]; then
+		bootstrap="bootstrap: {configRef: {group: talos.vitistack.io, kind: TalosConfig, name: $name}}"
+	fi
 	k apply -f - <<EOF
-apiVersion: vitistack.io/v1alpha1
+apiVersion: vitistack.io/v1alpha3
 kind: Machine
 metadata:
   name: $name
   namespace: $NAMESPACE
-  labels:
-    vitistack.io/clusterid: $CLUSTER_ID
-    vitistack.io/node-role: $role
-  annotations:
-    vitistack.io/nodepool: "$pool"
+  labels: {$labels}
 spec:
-  provider: talos
+  className: local
+  $bootstrap
 EOF
 	k -n "$NAMESPACE" patch machine "$name" --subresource=status --type=merge \
-		-p "{\"status\":{\"publicIPAddresses\":[\"$ip\"]}}"
+		-p "{\"status\":{\"addresses\":[{\"type\":\"InternalIP\",\"address\":\"$ip\"}]}}"
+}
+
+# seed_talosconfig <machine> creates the TalosConfig the control plane Machine
+# names; the operator records in-place installs in its status.
+seed_talosconfig() {
+	k apply -f - <<EOF
+apiVersion: talos.vitistack.io/v1alpha3
+kind: TalosConfig
+metadata:
+  name: $1
+  namespace: $NAMESPACE
+EOF
 }
 
 cmd_upgrade() {
@@ -158,19 +171,20 @@ cmd_upgrade() {
 		version="$TO"
 	fi
 	target
-	k -n "$NAMESPACE" patch kubernetescluster "$CLUSTER_ID" --type=merge \
-		-p "{\"spec\":{\"data\":{\"osVersion\":\"$version\"}}}"
+	k -n "$NAMESPACE" patch kubernetescluster "$CLUSTER" --type=merge \
+		-p "{\"spec\":{\"osVersion\":\"$version\"}}"
 }
 
 cmd_delete() {
 	target
 	# Without a running operator the finalizer would keep the namespace in
 	# Terminating forever.
-	k -n "$NAMESPACE" delete kubernetescluster "$CLUSTER_ID" --ignore-not-found --wait=false
-	if k -n "$NAMESPACE" get kubernetescluster "$CLUSTER_ID" >/dev/null 2>&1; then
-		k -n "$NAMESPACE" patch kubernetescluster "$CLUSTER_ID" --type=merge -p '{"metadata":{"finalizers":null}}'
+	k -n "$NAMESPACE" delete kubernetescluster "$CLUSTER" --ignore-not-found --wait=false
+	if k -n "$NAMESPACE" get kubernetescluster "$CLUSTER" >/dev/null 2>&1; then
+		k -n "$NAMESPACE" patch kubernetescluster "$CLUSTER" --type=merge -p '{"metadata":{"finalizers":null}}'
 	fi
 	k delete namespace "$NAMESPACE" --ignore-not-found
+	k delete kubernetesclusterclass "$CLASS" --ignore-not-found
 }
 
 case "${1:-}" in

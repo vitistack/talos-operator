@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	logr "github.com/go-logr/logr"
@@ -28,8 +27,8 @@ import (
 	"github.com/vitistack/common/pkg/operator/statusapply"
 	"github.com/vitistack/common/pkg/operator/tracing"
 	"github.com/vitistack/common/pkg/tracing/vititracer"
-	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
-	vitistackv1alpha1ac "github.com/vitistack/common/pkg/v1alpha1/applyconfiguration/pkg/v1alpha1"
+	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
+	vitistackv1alpha3ac "github.com/vitistack/common/pkg/v1alpha3/applyconfiguration/pkg/v1alpha3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,17 +48,23 @@ const (
 	finalizerName                      = "talos-operator.vitistack.io/talos-provisioning-finalizer"
 	StatusFieldOwner client.FieldOwner = "talos-operator.vitistack.io/talos-provisioning-controller"
 
-	controlPlaneRole = "control-plane"
-	workerRole       = "worker"
-	// managedByV2 on a KubernetesCluster's managed-by annotation hands the
-	// cluster to this operator (ADR 0016).
-	managedByV2    = "talos-operator-v2"
-	talosconfigKey = "talosconfig"
-	// kubeconfigKey is the workload cluster's kubeconfig in the same Secret,
-	// under the key v1 writes.
-	kubeconfigKey = "kube.config"
+	// clusterProviderName is the controllerName a KubernetesClusterClass
+	// names to have this operator reconcile its clusters.
+	clusterProviderName = "talos.vitistack.io/cluster"
 
-	conditionTalosUpgrading = "TalosUpgrading"
+	// managedByAnnotation set to managedByV2 on a KubernetesCluster hands the
+	// cluster to this operator (ADR 0016).
+	managedByAnnotation = "vitistack.io/managed-by"
+	managedByV2         = "talos-operator-v2"
+
+	// The cluster's credentials Secrets are named after the KubernetesCluster
+	// (ADR 0021).
+	talosSecretsSuffix     = "-talos-secrets"
+	talosconfigKey         = "talosconfig"
+	kubeconfigSecretSuffix = "-kubeconfig"
+	kubeconfigKey          = "kubeconfig"
+
+	conditionUpgrading = "Upgrading"
 
 	reasonWaitingForCredentials = "WaitingForCredentials"
 	reasonWaitingForNodes       = "WaitingForNodes"
@@ -67,9 +72,9 @@ const (
 	reasonUpgradeCompleted      = "Completed"
 )
 
-// upgradingCondition reports a Talos upgrade that is running or waiting.
+// upgradingCondition reports an OS upgrade that is running or waiting.
 func upgradingCondition(reason, message string) *metav1.Condition {
-	return &metav1.Condition{Type: conditionTalosUpgrading, Status: metav1.ConditionTrue, Reason: reason, Message: message}
+	return &metav1.Condition{Type: conditionUpgrading, Status: metav1.ConditionTrue, Reason: reason, Message: message}
 }
 
 // KubernetesClusterReconciler reconciles a KubernetesCluster object
@@ -79,20 +84,18 @@ type KubernetesClusterReconciler struct {
 
 	Talos    TalosUpgrader
 	Workload WorkloadClient
-	// Rand supplies the random suffix of surge Machine names.
-	Rand io.Reader
 
 	// Config for poll interval
 	Config ControllerConfig
 }
 
 // kcStatusPatch collects the status fields of a KubernetesCluster for patching. It is a type alias to avoid repeating the long type name.
-type kcStatusPatch = statusapply.Patch[*vitistackv1alpha1ac.KubernetesClusterStatusApplyConfiguration]
+type kcStatusPatch = statusapply.Patch[*vitistackv1alpha3ac.KubernetesClusterStatusApplyConfiguration]
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&vitistackv1alpha1.KubernetesCluster{}).
+		For(&vitistackv1alpha3.KubernetesCluster{}).
 		Named("kubernetescluster").
 		Complete(r)
 }
@@ -100,7 +103,10 @@ func (r *KubernetesClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusters/finalizers,verbs=update
-// +kubebuilder:rbac:groups=vitistack.io,resources=machines,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=vitistack.io,resources=kubernetesclusterclasses,verbs=get;list;watch
+// +kubebuilder:rbac:groups=vitistack.io,resources=machines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=talos.vitistack.io,resources=talosconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=talos.vitistack.io,resources=talosconfigs/status,verbs=get;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
@@ -121,20 +127,19 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}()
 	logger := logr.FromContextAsSlogLogger(ctx)
 
-	var kubernetesCluster vitistackv1alpha1.KubernetesCluster
+	var kubernetesCluster vitistackv1alpha3.KubernetesCluster
 	if err := r.Get(ctx, req.NamespacedName, &kubernetesCluster); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// TODO: better variable for "talos"
-	if kubernetesCluster.Spec.Cluster.Provider != "talos" {
-		return ctrl.Result{}, nil
+	ours, err := r.managesCluster(ctx, &kubernetesCluster)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
-
-	// TODO: remove this restriction once v1 is trimmed or retired (ADR 0016).
-	if kubernetesCluster.Annotations[vitistackv1alpha1.ManagedByAnnotation] != managedByV2 {
-		// Taking the annotation away hands the cluster back to v1; release our
-		// finalizer so deleting the cluster does not hang on v2.
+	if !ours {
+		// The cluster is not, or no longer, ours: another provider's class, a
+		// missing class, or the annotation taken away to hand it back to v1.
+		// Release our finalizer so deleting the cluster does not hang on v2.
 		if _, err := finalizers.Remove(ctx, r, &kubernetesCluster, finalizerName); err != nil {
 			return ctrl.Result{}, fmt.Errorf("removing finalizer from %s: %w", kubernetesCluster.Name, err)
 		}
@@ -142,7 +147,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
-	statusPatch, err := vitistackv1alpha1ac.KubernetesClusterStatusUpdater(&kubernetesCluster, string(StatusFieldOwner))
+	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(&kubernetesCluster, string(StatusFieldOwner))
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -167,50 +172,61 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
+	if kubernetesCluster.Spec.Paused {
+		logger.Debug("Skipped paused KubernetesCluster")
+		return ctrl.Result{}, nil
+	}
+
 	// TODO: temporary check
-	targetVersion := kubernetesCluster.Spec.Cluster.OSVersion
+	targetVersion := kubernetesCluster.Spec.OSVersion
 	if targetVersion == "" {
 		return ctrl.Result{}, nil
 	}
 	return r.ensureOSVersion(ctx, &kubernetesCluster, statusPatch, targetVersion)
 }
 
-// ensureOSVersion rolls the cluster to targetVersion: control planes in place
-// first, then workers.
-func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster, statusPatch *kcStatusPatch, targetVersion string) (ctrl.Result, error) {
-	log := logr.FromContextAsSlogLogger(ctx)
-	// get talosconfig from secret for communication with the talos cluster (upgrade, etc)
-	// get kubeconfig from secret for communication with the k8s cluster (cordon/drain/uncordon)
-	// TODO: change to clusterid-credentials when phasing out v1
-	var secret corev1.Secret
-	key := client.ObjectKey{Namespace: kubernetesCluster.Namespace, Name: r.Config.SecretPrefix + kubernetesCluster.Spec.Cluster.ClusterId}
-	err := r.Get(ctx, key, &secret)
+// managesCluster reports whether v2 acts on the cluster: it is annotated as
+// managed by v2 and its class names this operator. The annotation is checked
+// first so a cluster handed back to v1 is released even while its class
+// cannot be read.
+func (r *KubernetesClusterReconciler) managesCluster(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster) (bool, error) {
+	// TODO: remove the annotation check once v1 is trimmed or retired (ADR 0016).
+	if kubernetesCluster.Annotations[managedByAnnotation] != managedByV2 {
+		return false, nil
+	}
+	return r.servesCluster(ctx, kubernetesCluster)
+}
+
+// servesCluster reports whether the cluster's KubernetesClusterClass names
+// this operator as its cluster provider. A cluster whose class does not exist
+// is not served.
+func (r *KubernetesClusterReconciler) servesCluster(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster) (bool, error) {
+	className := kubernetesCluster.Spec.ClassName
+	if className == "" {
+		logr.FromContextAsSlogLogger(ctx).Debug("Skipped KubernetesCluster without a class")
+		return false, nil
+	}
+	var class vitistackv1alpha3.KubernetesClusterClass
+	err := r.Get(ctx, client.ObjectKey{Name: className}, &class)
 	if apierrors.IsNotFound(err) {
-		statusPatch.SetCondition(upgradingCondition(reasonWaitingForCredentials, "Waiting for the cluster's talosconfig Secret"))
-		return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+		logr.FromContextAsSlogLogger(ctx).Debug("Skipped KubernetesCluster whose KubernetesClusterClass does not exist", "class", className)
+		return false, nil
 	}
 	if err != nil {
-		return errorResult(statusPatch, &stepError{
-			Message: "Could not read the cluster's talosconfig Secret",
-			Err:     fmt.Errorf("getting secret %s: %w", key.Name, err),
-		})
+		return false, fmt.Errorf("getting kubernetesclusterclass %s: %w", className, err)
 	}
-	talosconfig, ok := secret.Data[talosconfigKey]
-	if !ok {
-		return errorResult(statusPatch, &stepError{
-			Message: "The cluster's talosconfig Secret has no talosconfig",
-			Err:     fmt.Errorf("secret %s has no %s key", key.Name, talosconfigKey),
-		})
-	}
-	kubeconfig, ok := secret.Data[kubeconfigKey]
-	if !ok {
-		return errorResult(statusPatch, &stepError{
-			Message: "The cluster's talosconfig Secret has no kubeconfig",
-			Err:     fmt.Errorf("secret %s has no %s key", key.Name, kubeconfigKey),
-		})
+	return class.Spec.ClusterProvider.ControllerName == clusterProviderName, nil
+}
+
+// ensureOSVersion rolls the control planes to targetVersion in place. Workers
+// are left to the NodePool controller.
+func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster, statusPatch *kcStatusPatch, targetVersion string) (ctrl.Result, error) {
+	creds, err := r.readCredentials(ctx, kubernetesCluster)
+	if err != nil {
+		return errorResult(statusPatch, err)
 	}
 
-	done, res, err := r.ensureControlPlaneOSVersion(ctx, kubernetesCluster, statusPatch, credentials{talosconfig: talosconfig, kubeconfig: kubeconfig}, targetVersion)
+	done, res, err := r.ensureControlPlaneOSVersion(ctx, kubernetesCluster, statusPatch, creds, targetVersion)
 	if err != nil {
 		return errorResult(statusPatch, err)
 	}
@@ -218,35 +234,69 @@ func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kuber
 		return res, nil
 	}
 
-	done, res, err = r.ensureWorkerOSVersion(ctx, kubernetesCluster, statusPatch, talosconfig, targetVersion)
-	if err != nil {
-		return errorResult(statusPatch, err)
-	}
-	if !done {
-		return res, nil
-	}
-
-	log.Debug("finished upgrading cluster", "targetVersion", targetVersion)
+	logr.FromContextAsSlogLogger(ctx).Debug("Upgraded control planes", "targetVersion", targetVersion)
 	statusPatch.SetCondition(&metav1.Condition{
-		Type:    conditionTalosUpgrading,
+		Type:    conditionUpgrading,
 		Status:  metav1.ConditionFalse,
 		Reason:  reasonUpgradeCompleted,
-		Message: "All nodes run Talos " + targetVersion,
+		Message: "All control plane nodes run Talos " + targetVersion,
 	})
 	return ctrl.Result{}, nil
 }
 
-// machineIP returns the address of the machine's Talos API, or "" if it has none yet.
-// TODO: decide which Machine status address to use; v1 used the first public IP.
-func machineIP(m *vitistackv1alpha1.Machine) string {
-	if len(m.Status.PublicIPAddresses) == 0 {
-		return ""
+// readCredentials reads the cluster's talosconfig, for the Talos API, and
+// kubeconfig, for cordon and drain, from their Secrets.
+func (r *KubernetesClusterReconciler) readCredentials(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster) (credentials, error) {
+	talosconfig, err := r.secretValue(ctx, kubernetesCluster.Namespace, kubernetesCluster.Name+talosSecretsSuffix, talosconfigKey)
+	if err != nil {
+		return credentials{}, err
 	}
-	return m.Status.PublicIPAddresses[0]
+	kubeconfig, err := r.secretValue(ctx, kubernetesCluster.Namespace, kubernetesCluster.Name+kubeconfigSecretSuffix, kubeconfigKey)
+	if err != nil {
+		return credentials{}, err
+	}
+	return credentials{talosconfig: talosconfig, kubeconfig: kubeconfig}, nil
 }
 
-func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha1.KubernetesCluster) (ctrl.Result, error) {
-	// TODO: clean up resources v2 creates (e.g. surge Machines) before removing the finalizer.
+// secretValue returns one key of a Secret. A Secret that does not exist yet
+// is waited for.
+func (r *KubernetesClusterReconciler) secretValue(ctx context.Context, namespace, name, key string) ([]byte, error) {
+	var secret corev1.Secret
+	err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &secret)
+	if apierrors.IsNotFound(err) {
+		return nil, &stepError{
+			Reason: reasonWaitingForCredentials,
+			Err:    &RetryError{Message: "Waiting for Secret " + name, RetryAfter: requeueUpgradeWait, Err: err},
+		}
+	}
+	if err != nil {
+		return nil, &stepError{
+			Message: "Could not read Secret " + name,
+			Err:     fmt.Errorf("getting secret %s: %w", name, err),
+		}
+	}
+	value, ok := secret.Data[key]
+	if !ok {
+		return nil, &stepError{
+			Message: "Secret " + name + " has no " + key,
+			Err:     fmt.Errorf("secret %s has no %s key", name, key),
+		}
+	}
+	return value, nil
+}
+
+// machineIP returns the machine's first internal address, where its Talos API
+// listens, or "" if it has none yet.
+func machineIP(m *vitistackv1alpha3.Machine) string {
+	for _, a := range m.Status.Addresses {
+		if a.Type == vitistackv1alpha3.MachineAddressInternalIP {
+			return a.Address
+		}
+	}
+	return ""
+}
+
+func (r *KubernetesClusterReconciler) handleDeletion(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster) (ctrl.Result, error) {
 	// v1 still owns cluster teardown, so v2 only releases its own finalizer.
 	if _, err := finalizers.Remove(ctx, r, kubernetesCluster, finalizerName); err != nil {
 		return ctrl.Result{}, fmt.Errorf("removing finalizer from %s: %w", kubernetesCluster.Name, err)

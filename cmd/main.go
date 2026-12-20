@@ -18,7 +18,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -32,7 +31,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/vitistack/common/pkg/tracing/vititracer"
-	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
+	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -44,6 +43,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	vitictrl "github.com/vitistack/talos-operator/internal/controller/vitistack"
 	"github.com/vitistack/talos-operator/internal/talos"
 	"github.com/vitistack/talos-operator/internal/workload"
@@ -58,7 +58,8 @@ var (
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
-	utilruntime.Must(vitistackv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(vitistackv1alpha3.AddToScheme(scheme))
+	utilruntime.Must(talosv1alpha3.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -229,7 +230,6 @@ func main() {
 			RetryAfter: 15 * time.Second,
 			CordonedBy: "talos-operator",
 		}),
-		Rand: rand.Reader,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "kubernetescluster")
 		os.Exit(1)

@@ -16,6 +16,14 @@ resources:
   group: vitistack
   kind: KubernetesCluster
   module: github.com/vitistack/common
-  path: github.com/vitistack/common/pkg/v1alpha1
-  version: v1alpha1
+  path: github.com/vitistack/common/pkg/v1alpha3
+  version: v1alpha3
+- api:
+    crdVersion: v1
+    namespaced: true
+  domain: vitistack.io
+  group: talos
+  kind: TalosConfig
+  path: github.com/vitistack/talos-operator/api/talos/v1alpha3
+  version: v1alpha3
 version: "3"

@@ -11,6 +11,30 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - talos.vitistack.io
+  resources:
+  - talosconfigs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - talos.vitistack.io
+  resources:
+  - talosconfigs/status
+  verbs:
+  - get
+  - patch
+- apiGroups:
+  - vitistack.io
+  resources:
+  - kubernetesclusterclasses
+  - machines
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - vitistack.io
   resources:
   - kubernetesclusters
@@ -36,12 +60,3 @@ rules:
   - get
   - patch
   - update
-- apiGroups:
-  - vitistack.io
-  resources:
-  - machines
-  verbs:
-  - create
-  - get
-  - list
-  - watch

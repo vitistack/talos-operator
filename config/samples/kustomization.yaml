@@ -1,0 +1,4 @@
+## Append samples of your project ##
+resources:
+- talos_v1alpha3_talosconfig.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples
