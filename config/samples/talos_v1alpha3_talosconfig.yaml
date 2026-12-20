@@ -1,9 +1,49 @@
+# Normally created with its Machine, which owns it (controller reference).
 apiVersion: talos.vitistack.io/v1alpha3
 kind: TalosConfig
 metadata:
   labels:
     app.kubernetes.io/name: talos-operator
     app.kubernetes.io/managed-by: kustomize
-  name: talosconfig-sample
+  name: prod-a-gpu-x2k4
 spec:
-  # TODO(user): Add fields here
+  clusterName: prod-a
+  role: worker
+  version: 1.33.2
+  osVersion: v1.14.2
+  labels: { nvidia.com/gpu.present: "true" }
+  taints: [{ key: gpu, value: "true", effect: NoSchedule }]
+  templateRef: { group: talos.vitistack.io, kind: TalosConfigTemplate, name: standard-worker }
+  # Copied from the template when the Machine was created.
+  template:
+    image:
+      factory: factory.sky.nhn.no
+      platform: nocloud                   # must match a dataFormat the machine provider delivers
+      extensions:
+        - siderolabs/iscsi-tools
+        - siderolabs/nfs-utils
+        - siderolabs/qemu-guest-agent
+        - siderolabs/trident-iscsi-tools
+        - siderolabs/util-linux-tools
+    network:
+      nameservers: [10.246.196.76, 10.245.248.76]
+      timeServers: [ntp.nhn.no]
+      hostDNS: { enabled: true, forwardKubeDNSToHost: true }
+      links:
+        # Selected by MAC, driver or PCI path, never by kernel name: names depend on the image.
+        # primary = the first interface in Machine.status.hardware.interfaces.
+        - { alias: net0, select: { mac: primary }, mtu: 1500 }
+    kubelet:
+      extraArgs: { rotate-server-certificates: "true" }
+    # Per machine class, e.g. drivers for GPU machines.
+    machineClasses:
+      gpu-xlarge:
+        extensions: [siderolabs/nonfree-kmod-nvidia-production, siderolabs/nvidia-container-toolkit-production]
+        kernelModules: [nvidia, nvidia_uvm, nvidia_drm, nvidia_modeset]
+    # Raw Talos patches, applied only for the Talos versions they declare and validated against them.
+    patches:
+      - osVersions: ">=1.12.0 <1.14.0"
+        patch: |
+          machine:
+            features:
+              diskQuotaSupport: true

@@ -34,7 +34,7 @@ import (
 type TalosConfigApplyConfiguration struct {
 	v1.TypeMetaApplyConfiguration    `json:""`
 	*v1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`
-	Spec                             *talosv1alpha3.TalosConfigSpec       `json:"spec,omitempty"`
+	Spec                             *TalosConfigSpecApplyConfiguration   `json:"spec,omitempty"`
 	Status                           *TalosConfigStatusApplyConfiguration `json:"status,omitempty"`
 }
 
@@ -253,8 +253,8 @@ func (b *TalosConfigApplyConfiguration) ensureObjectMetaApplyConfigurationExists
 // WithSpec sets the Spec field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Spec field is set to the value of the last call.
-func (b *TalosConfigApplyConfiguration) WithSpec(value talosv1alpha3.TalosConfigSpec) *TalosConfigApplyConfiguration {
-	b.Spec = &value
+func (b *TalosConfigApplyConfiguration) WithSpec(value *TalosConfigSpecApplyConfiguration) *TalosConfigApplyConfiguration {
+	b.Spec = value
 	return b
 }
 

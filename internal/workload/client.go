@@ -20,7 +20,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/kubectl/pkg/drain"
 
-	"github.com/vitistack/talos-operator/internal/controller/vitistack"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 )
 
 // CordonedByAnnotation marks the Nodes that Drain cordoned. Its value is
@@ -127,11 +127,11 @@ func (c *Client) Uncordon(ctx context.Context, kubeconfig []byte, nodeName strin
 func clientset(kubeconfig []byte) (*kubernetes.Clientset, error) {
 	restConfig, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
 	if err != nil {
-		return nil, &vitistack.RejectedError{Message: "Workload cluster kubeconfig is invalid", Err: err}
+		return nil, &outcome.RejectedError{Message: "Workload cluster kubeconfig is invalid", Err: err}
 	}
 	cs, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
-		return nil, &vitistack.RejectedError{Message: "Workload cluster kubeconfig is invalid", Err: err}
+		return nil, &outcome.RejectedError{Message: "Workload cluster kubeconfig is invalid", Err: err}
 	}
 	return cs, nil
 }
@@ -171,10 +171,10 @@ func (c *Client) mapError(err error, what string) error {
 	wrapped := fmt.Errorf("%s: %w", what, err)
 	if _, ok := errors.AsType[net.Error](err); ok ||
 		apierrors.IsServiceUnavailable(err) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) {
-		return &vitistack.RetryError{Message: "Workload cluster API is unreachable", RetryAfter: c.cfg.RetryAfter, Err: wrapped}
+		return &outcome.RetryError{Message: "Workload cluster API is unreachable", RetryAfter: c.cfg.RetryAfter, Err: wrapped}
 	}
 	if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
-		return &vitistack.RejectedError{Message: "Workload cluster API rejected the credentials", Err: wrapped}
+		return &outcome.RejectedError{Message: "Workload cluster API rejected the credentials", Err: wrapped}
 	}
 	return wrapped
 }

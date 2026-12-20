@@ -31,12 +31,66 @@ import (
 func ForKind(kind schema.GroupVersionKind) interface{} {
 	switch kind {
 	// Group=talos.vitistack.io, Version=v1alpha3
+	case v1alpha3.SchemeGroupVersion.WithKind("APIServerConfig"):
+		return &talosv1alpha3.APIServerConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("AuditPolicyConfig"):
+		return &talosv1alpha3.AuditPolicyConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("BootstrapManifest"):
+		return &talosv1alpha3.BootstrapManifestApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("CNIConfig"):
+		return &talosv1alpha3.CNIConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("ConfigMapKeyReference"):
+		return &talosv1alpha3.ConfigMapKeyReferenceApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("EndpointConfig"):
+		return &talosv1alpha3.EndpointConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("HostDNS"):
+		return &talosv1alpha3.HostDNSApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("InstallerImage"):
+		return &talosv1alpha3.InstallerImageApplyConfiguration{}
 	case v1alpha3.SchemeGroupVersion.WithKind("InstallStatus"):
 		return &talosv1alpha3.InstallStatusApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("KubeletIntent"):
+		return &talosv1alpha3.KubeletIntentApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("KubernetesConfig"):
+		return &talosv1alpha3.KubernetesConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("Link"):
+		return &talosv1alpha3.LinkApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("LinkSelector"):
+		return &talosv1alpha3.LinkSelectorApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("MachineClassIntent"):
+		return &talosv1alpha3.MachineClassIntentApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("NetworkIntent"):
+		return &talosv1alpha3.NetworkIntentApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("OIDCConfig"):
+		return &talosv1alpha3.OIDCConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("PodSecurityConfig"):
+		return &talosv1alpha3.PodSecurityConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("SecretReference"):
+		return &talosv1alpha3.SecretReferenceApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TalosClusterConfig"):
+		return &talosv1alpha3.TalosClusterConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TalosClusterConfigSpec"):
+		return &talosv1alpha3.TalosClusterConfigSpecApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TalosClusterConfigStatus"):
+		return &talosv1alpha3.TalosClusterConfigStatusApplyConfiguration{}
 	case v1alpha3.SchemeGroupVersion.WithKind("TalosConfig"):
 		return &talosv1alpha3.TalosConfigApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TalosConfigSpec"):
+		return &talosv1alpha3.TalosConfigSpecApplyConfiguration{}
 	case v1alpha3.SchemeGroupVersion.WithKind("TalosConfigStatus"):
 		return &talosv1alpha3.TalosConfigStatusApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TalosConfigTemplate"):
+		return &talosv1alpha3.TalosConfigTemplateApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TalosConfigTemplateSpec"):
+		return &talosv1alpha3.TalosConfigTemplateSpecApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("TemplateReference"):
+		return &talosv1alpha3.TemplateReferenceApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("Toggle"):
+		return &talosv1alpha3.ToggleApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("VersionedPatch"):
+		return &talosv1alpha3.VersionedPatchApplyConfiguration{}
+	case v1alpha3.SchemeGroupVersion.WithKind("Versions"):
+		return &talosv1alpha3.VersionsApplyConfiguration{}
 
 	}
 	return nil

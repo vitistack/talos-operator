@@ -3,6 +3,8 @@
 # It should be run by config/default
 resources:
 - bases/talos.vitistack.io_talosconfigs.yaml
+- bases/talos.vitistack.io_talosconfigtemplates.yaml
+- bases/talos.vitistack.io_talosclusterconfigs.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

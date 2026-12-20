@@ -9,15 +9,24 @@ rules:
   resources:
   - secrets
   verbs:
+  - create
   - get
+  - patch
 - apiGroups:
   - talos.vitistack.io
   resources:
+  - talosclusterconfigs
   - talosconfigs
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - talos.vitistack.io
+  resources:
+  - talosconfigs/finalizers
+  verbs:
+  - update
 - apiGroups:
   - talos.vitistack.io
   resources:
@@ -30,6 +39,7 @@ rules:
   resources:
   - kubernetesclusterclasses
   - machines
+  - networkconfigurations
   verbs:
   - get
   - list

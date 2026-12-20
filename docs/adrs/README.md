@@ -37,3 +37,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0022](0022-install-record-on-talosconfig.md) | The install record lives on the Machine's TalosConfig, written by the cluster provider |
 | [0023](0023-nodepool-rollout-strategy.md) | Workers roll out through NodePool and MachineSet, by the pool's strategy |
 | [0024](0024-template-edits-apply-on-upgrade.md) | Bootstrap template edits apply with the next upgrade |
+| [0025](0025-worker-bootstrap-rendering.md) | Worker bootstrap data is rendered from the TalosConfig and observed inputs |

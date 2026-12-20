@@ -22,6 +22,12 @@ resources:
 # default, aiding admins in cluster management. Those roles are
 # not used by the talos-operator itself. You can comment the following lines
 # if you do not want those helpers be installed with your Project.
+- talos_talosclusterconfig_admin_role.yaml
+- talos_talosclusterconfig_editor_role.yaml
+- talos_talosclusterconfig_viewer_role.yaml
+- talos_talosconfigtemplate_admin_role.yaml
+- talos_talosconfigtemplate_editor_role.yaml
+- talos_talosconfigtemplate_viewer_role.yaml
 - talos_talosconfig_admin_role.yaml
 - talos_talosconfig_editor_role.yaml
 - talos_talosconfig_viewer_role.yaml

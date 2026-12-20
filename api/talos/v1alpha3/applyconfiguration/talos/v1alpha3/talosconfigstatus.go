@@ -17,11 +17,32 @@ limitations under the License.
 
 package v1alpha3
 
+import (
+	v1 "k8s.io/client-go/applyconfigurations/meta/v1"
+)
+
 // TalosConfigStatusApplyConfiguration represents a declarative configuration of the TalosConfigStatus type for use
 // with apply.
 //
-// TalosConfigStatus is the observed state of the Machine's Talos config.
+// TalosConfigStatus is the generic bootstrap contract (proposal §8.2), the
+// Talos-specific display fields, and the install record.
 type TalosConfigStatusApplyConfiguration struct {
+	ObservedGeneration *int64 `json:"observedGeneration,omitempty"`
+	// DataSecretName is the Secret with the data to deliver at first boot.
+	DataSecretName *string `json:"dataSecretName,omitempty"`
+	// DataFormat is how the machine provider delivers the data, e.g. nocloud.
+	DataFormat *string `json:"dataFormat,omitempty"`
+	// Image is the image to boot.
+	Image    *string                     `json:"image,omitempty"`
+	Versions *VersionsApplyConfiguration `json:"versions,omitempty"`
+	// Conditions are Accepted and BootstrapReady.
+	Conditions []v1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// RenderedContract is the Talos config contract rendered, e.g. v1.14.
+	RenderedContract *string `json:"renderedContract,omitempty"`
+	// SchematicID is the image factory schematic of Image.
+	SchematicID *string `json:"schematicID,omitempty"`
+	// ConfigHash is the SHA-256 of the rendered data, e.g. sha256:3f1c....
+	ConfigHash *string `json:"configHash,omitempty"`
 	// Install is the in-place OS install the cluster provider started on the
 	// Machine and has not finished. At most one per cluster (ADR 0022).
 	Install *InstallStatusApplyConfiguration `json:"install,omitempty"`
@@ -31,6 +52,83 @@ type TalosConfigStatusApplyConfiguration struct {
 // apply.
 func TalosConfigStatus() *TalosConfigStatusApplyConfiguration {
 	return &TalosConfigStatusApplyConfiguration{}
+}
+
+// WithObservedGeneration sets the ObservedGeneration field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ObservedGeneration field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithObservedGeneration(value int64) *TalosConfigStatusApplyConfiguration {
+	b.ObservedGeneration = &value
+	return b
+}
+
+// WithDataSecretName sets the DataSecretName field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DataSecretName field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithDataSecretName(value string) *TalosConfigStatusApplyConfiguration {
+	b.DataSecretName = &value
+	return b
+}
+
+// WithDataFormat sets the DataFormat field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the DataFormat field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithDataFormat(value string) *TalosConfigStatusApplyConfiguration {
+	b.DataFormat = &value
+	return b
+}
+
+// WithImage sets the Image field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Image field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithImage(value string) *TalosConfigStatusApplyConfiguration {
+	b.Image = &value
+	return b
+}
+
+// WithVersions sets the Versions field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Versions field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithVersions(value *VersionsApplyConfiguration) *TalosConfigStatusApplyConfiguration {
+	b.Versions = value
+	return b
+}
+
+// WithConditions adds the given value to the Conditions field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the Conditions field.
+func (b *TalosConfigStatusApplyConfiguration) WithConditions(values ...*v1.ConditionApplyConfiguration) *TalosConfigStatusApplyConfiguration {
+	for i := range values {
+		if values[i] == nil {
+			panic("nil value passed to WithConditions")
+		}
+		b.Conditions = append(b.Conditions, *values[i])
+	}
+	return b
+}
+
+// WithRenderedContract sets the RenderedContract field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the RenderedContract field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithRenderedContract(value string) *TalosConfigStatusApplyConfiguration {
+	b.RenderedContract = &value
+	return b
+}
+
+// WithSchematicID sets the SchematicID field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the SchematicID field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithSchematicID(value string) *TalosConfigStatusApplyConfiguration {
+	b.SchematicID = &value
+	return b
+}
+
+// WithConfigHash sets the ConfigHash field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the ConfigHash field is set to the value of the last call.
+func (b *TalosConfigStatusApplyConfiguration) WithConfigHash(value string) *TalosConfigStatusApplyConfiguration {
+	b.ConfigHash = &value
+	return b
 }
 
 // WithInstall sets the Install field in the declarative configuration to the given value

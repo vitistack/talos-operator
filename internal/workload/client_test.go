@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	"github.com/vitistack/talos-operator/internal/controller/vitistack"
 )
 
@@ -321,8 +322,8 @@ func TestDrainErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("want error, got nil")
 			}
-			retry, isRetry := errors.AsType[*vitistack.RetryError](err)
-			_, isRejected := errors.AsType[*vitistack.RejectedError](err)
+			retry, isRetry := errors.AsType[*outcome.RetryError](err)
+			_, isRejected := errors.AsType[*outcome.RejectedError](err)
 			if isRetry != tt.wantRetry || isRejected != tt.wantRejected {
 				t.Fatalf("err = %v (retry %v, rejected %v), want retry %v, rejected %v", err, isRetry, isRejected, tt.wantRetry, tt.wantRejected)
 			}

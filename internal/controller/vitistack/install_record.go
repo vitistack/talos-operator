@@ -9,6 +9,7 @@ import (
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	talosv1alpha3ac "github.com/vitistack/talos-operator/api/talos/v1alpha3/applyconfiguration/talos/v1alpha3"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -52,7 +53,7 @@ func installConflict(nodes []controlPlaneNode) (controlPlaneStep, bool) {
 	if len(recorded) < 2 {
 		return controlPlaneStep{}, false
 	}
-	return controlPlaneStep{action: reportError, err: &RejectedError{
+	return controlPlaneStep{action: reportError, err: &outcome.RejectedError{
 		Message: "Control plane nodes " + strings.Join(recorded[:len(recorded)-1], ", ") + " and " + recorded[len(recorded)-1] +
 			" both have an install recorded; only one control plane may upgrade at a time",
 	}}, true

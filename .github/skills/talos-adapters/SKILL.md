@@ -10,11 +10,12 @@ Package boundaries and why they exist are in `docs/ARCHITECTURE.md`; Go rules
 workflow in `reconciler-tdd`. This skill covers what is specific to the
 adapters.
 
-The interfaces and domain types are declared in the controller package and
+The interfaces and domain types are declared in the controller packages and
 documented there: `TalosUpgrader`, `NodeInfo`, `NodeState`, `EtcdHealth`
-(`talos.go`), `WorkloadClient` (`workload.go`), `RetryError`,
-`RejectedError` (`errors.go`). Read those doc comments; they are the contract.
-`ConfigBuilder` is planned (implementation plan, ADR 0018) and not in code.
+(`internal/controller/vitistack/talos.go`), `WorkloadClient` (`workload.go`),
+`ConfigBuilder`, `MachineIntent` (`internal/controller/talos/config_builder.go`),
+and `RetryError`, `RejectedError` (`internal/controller/outcome`). Read those
+doc comments; they are the contract.
 
 ## Stateless, credentials per call
 

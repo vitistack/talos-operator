@@ -28,7 +28,7 @@ in `vitistack/common`, with its NodePool amendment (branch
 - [x] Implement the Talos adapter in `internal/talos` with loopback mTLS tests.
 - [x] Implement the workload adapter in `internal/workload` with a non-blocking drain (ADR 0011).
 - [x] Wire both adapters into `cmd/main.go`.
-- [ ] Add a `ConfigBuilder` to `internal/talos` that renders a `TalosConfig` into its `<machine>-bootstrap` Secret for the target version from the secrets bundle, with a `net0` link alias selected by MAC and the per-node values (ADR 0018).
+- [x] Add a `ConfigBuilder` to `internal/talos` that renders a worker for its Talos version (1.12 and later) from the secrets bundle and typed intent, with a `net0` link alias selected by MAC (ADR 0018), and gets the installer schematic from the image factory.
 - [ ] Build the installer image from the declared image and the target version instead of the node's install image (ADR 0019).
 
 ## Control-plane upgrade
@@ -78,7 +78,12 @@ Types (in `vitistack/common`, branch `implement-v1alpha3`):
 Talos bootstrap provider (in talos-operator):
 
 - [x] Define `TalosConfig` with `status.install` (`api/talos/v1alpha3`, ADR 0022).
-- [ ] Extend `TalosConfig` and add `TalosConfigTemplate` (`kubebuilder create api --group talos`) with the bootstrap contract status (`dataSecretName`, `dataFormat`, `image`, `versions`, conditions `Accepted`, `BootstrapReady`, `Applied`); a `TalosConfig` is owned by its Machine.
+- [x] Extend `TalosConfig` and add `TalosConfigTemplate` and `TalosClusterConfig` with the bootstrap contract status (`dataSecretName`, `dataFormat`, `image`, `versions`, conditions `Accepted`, `BootstrapReady`); a `TalosConfig` is owned by its Machine.
+- [x] Render a worker `TalosConfig` into its `<name>-bootstrap` Secret once per generation, waiting for its inputs (`TalosConfigReconciler`, ADR 0025).
+- [ ] Render control-plane `TalosConfig`s (the cluster provider bootstraps clusters).
+- [ ] Set `Applied` once in-place updates apply configs to running nodes.
+- [ ] Write the inputs nothing writes yet: `KubernetesCluster.status.endpoint`, the `<cluster>-talos-secrets` bundle, `Machine.status.hardware` (machine provider).
+- [ ] Watch the inputs (Machine, NetworkConfiguration, KubernetesCluster) instead of polling every 15 s while waiting.
 - [ ] Report `InPlaceUpdates=False` on the classes we serve until in-place worker updates are implemented; workers are replaced by default anyway.
 - [ ] NodePool with `strategy.type: InPlace` whose class no longer reports `InPlaceUpdates=True`: stop with `Progressing=False`.
 - [ ] Make bootstrap configs from the class's current template only when a Machine is created or upgraded; a template edit alone changes nothing.

@@ -22,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/vitistack/common/pkg/tracing/vititracer"
+	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +46,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
+	taloscontroller "github.com/vitistack/talos-operator/internal/controller/talos"
 	vitictrl "github.com/vitistack/talos-operator/internal/controller/vitistack"
 	"github.com/vitistack/talos-operator/internal/talos"
 	"github.com/vitistack/talos-operator/internal/workload"
@@ -58,6 +61,8 @@ var (
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
+	// v1alpha1 for NetworkConfiguration, which has no v1alpha3 version yet.
+	utilruntime.Must(vitistackv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(vitistackv1alpha3.AddToScheme(scheme))
 	utilruntime.Must(talosv1alpha3.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
@@ -216,25 +221,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := (&vitictrl.KubernetesClusterReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Config: *controllerConfig,
-		Talos: talos.NewClient(talos.Config{
-			RPCTimeout:     30 * time.Second,
-			InstallTimeout: 10 * time.Minute,
-			RetryAfter:     15 * time.Second,
-		}),
-		Workload: workload.NewClient(workload.Config{
-			Timeout:    30 * time.Second,
-			RetryAfter: 15 * time.Second,
-			CordonedBy: "talos-operator",
-		}),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Failed to create controller", "controller", "kubernetescluster")
+	if err := setupControllers(mgr, *controllerConfig); err != nil {
+		setupLog.Error(err, "Failed to create controller")
 		os.Exit(1)
 	}
-	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "Failed to set up health check")
@@ -256,6 +246,39 @@ func main() {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+// setupControllers builds the reconcilers and their adapters and adds them
+// to mgr. One stateless Talos client serves both reconcilers.
+func setupControllers(mgr ctrl.Manager, cfg vitictrl.ControllerConfig) error {
+	talosClient := talos.NewClient(talos.Config{
+		RPCTimeout:     30 * time.Second,
+		InstallTimeout: 10 * time.Minute,
+		RetryAfter:     15 * time.Second,
+		HTTPClient:     &http.Client{Timeout: 30 * time.Second},
+	})
+	if err := (&vitictrl.KubernetesClusterReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Config: cfg,
+		Talos:  talosClient,
+		Workload: workload.NewClient(workload.Config{
+			Timeout:    30 * time.Second,
+			RetryAfter: 15 * time.Second,
+			CordonedBy: "talos-operator",
+		}),
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("setting up kubernetescluster controller: %w", err)
+	}
+	if err := (&taloscontroller.TalosConfigReconciler{
+		Client:  mgr.GetClient(),
+		Scheme:  mgr.GetScheme(),
+		Builder: talosClient,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("setting up talosconfig controller: %w", err)
+	}
+	// +kubebuilder:scaffold:builder
+	return nil
 }
 
 func loadControllerConfig() (*vitictrl.ControllerConfig, error) {

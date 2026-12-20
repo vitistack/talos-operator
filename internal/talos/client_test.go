@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	"github.com/vitistack/talos-operator/internal/controller/vitistack"
 )
 
@@ -303,8 +304,8 @@ func checkErr(t *testing.T, err error, wantRetry, wantRejected bool) {
 	if err == nil {
 		t.Fatal("want error, got nil")
 	}
-	retry, isRetry := errors.AsType[*vitistack.RetryError](err)
-	_, isRejected := errors.AsType[*vitistack.RejectedError](err)
+	retry, isRetry := errors.AsType[*outcome.RetryError](err)
+	_, isRejected := errors.AsType[*outcome.RejectedError](err)
 	if isRetry != wantRetry || isRejected != wantRejected {
 		t.Fatalf("err = %v (retry %v, rejected %v), want retry %v, rejected %v", err, isRetry, isRejected, wantRetry, wantRejected)
 	}

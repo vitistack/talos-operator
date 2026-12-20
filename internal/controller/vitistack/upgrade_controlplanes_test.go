@@ -14,6 +14,7 @@ import (
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	vitistackv1alpha3ac "github.com/vitistack/common/pkg/v1alpha3/applyconfiguration/pkg/v1alpha3"
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -479,7 +480,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, oldTalosVersion),
 					cp2IP: running(cp2Node, oldTalosVersion),
 				},
-				etcdErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
+				etcdErr: &outcome.RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
 			},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
@@ -519,7 +520,7 @@ func TestEnsureOSVersion(t *testing.T) {
 		},
 		{
 			name:          "node unreachable requeues after its delay",
-			talos:         &fakeTalos{nodeErr: &RetryError{Message: "Node is rebooting", RetryAfter: 7 * time.Second}},
+			talos:         &fakeTalos{nodeErr: &outcome.RetryError{Message: "Node is rebooting", RetryAfter: 7 * time.Second}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionUpgrading,
@@ -527,7 +528,7 @@ func TestEnsureOSVersion(t *testing.T) {
 		},
 		{
 			name:          "node rejected is fatal",
-			talos:         &fakeTalos{nodeErr: &RejectedError{Message: "Unsupported Talos version"}},
+			talos:         &fakeTalos{nodeErr: &outcome.RejectedError{Message: "Unsupported Talos version"}},
 			objs:          controlPlanes(),
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
@@ -590,7 +591,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				cp1IP: running(cp1Node, testTargetVersion),
 				cp2IP: running(cp2Node, testTargetVersion),
 			}},
-			workload:      &fakeWorkload{drainErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
+			workload:      &fakeWorkload{drainErr: &outcome.RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
 			wantCondition: conditionUpgrading,
@@ -604,7 +605,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				cp1IP: running(cp1Node, testTargetVersion),
 				cp2IP: running(cp2Node, testTargetVersion),
 			}},
-			workload:      &fakeWorkload{drainErr: &RejectedError{Message: "Node cp-0 does not exist"}},
+			workload:      &fakeWorkload{drainErr: &outcome.RejectedError{Message: "Node cp-0 does not exist"}},
 			objs:          controlPlanes(),
 			wantErr:       reconcile.TerminalError(nil),
 			wantCondition: conditionReady,
@@ -633,7 +634,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, testTargetVersion),
 					cp2IP: running(cp2Node, testTargetVersion),
 				},
-				forfeitErr: &RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
+				forfeitErr: &outcome.RetryError{Message: "etcd is not answering", RetryAfter: 7 * time.Second},
 			},
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
@@ -651,7 +652,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, testTargetVersion),
 					cp2IP: running(cp2Node, testTargetVersion),
 				},
-				forfeitErr: &RejectedError{Message: "etcd is not configured"},
+				forfeitErr: &outcome.RejectedError{Message: "etcd is not configured"},
 			},
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
@@ -687,7 +688,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, testTargetVersion),
 					cp2IP: running(cp2Node, testTargetVersion),
 				},
-				rebootErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
+				rebootErr: &outcome.RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
 			},
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
@@ -706,7 +707,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, testTargetVersion),
 					cp2IP: running(cp2Node, testTargetVersion),
 				},
-				rebootErr: &RejectedError{Message: "Reboot is not supported"},
+				rebootErr: &outcome.RejectedError{Message: "Reboot is not supported"},
 			},
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
@@ -787,7 +788,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				cp1IP: running(cp1Node, testTargetVersion),
 				cp2IP: running(cp2Node, testTargetVersion),
 			}},
-			workload:      &fakeWorkload{uncordonErr: &RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
+			workload:      &fakeWorkload{uncordonErr: &outcome.RetryError{Message: "Kubernetes API is not answering", RetryAfter: 7 * time.Second}},
 			records:       []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 			wantRecords:   []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 			objs:          controlPlanes(),
@@ -802,7 +803,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				cp1IP: running(cp1Node, testTargetVersion),
 				cp2IP: running(cp2Node, testTargetVersion),
 			}},
-			workload:      &fakeWorkload{uncordonErr: &RejectedError{Message: "Node cp-0 does not exist"}},
+			workload:      &fakeWorkload{uncordonErr: &outcome.RejectedError{Message: "Node cp-0 does not exist"}},
 			records:       []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 			wantRecords:   []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 			objs:          controlPlanes(),
@@ -833,7 +834,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, testTargetVersion),
 					cp2IP: running(cp2Node, testTargetVersion),
 				},
-				upgradeErr: &RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
+				upgradeErr: &outcome.RetryError{Message: "Node is not answering", RetryAfter: 7 * time.Second},
 			},
 			objs:          controlPlanes(),
 			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
@@ -850,7 +851,7 @@ func TestEnsureOSVersion(t *testing.T) {
 					cp1IP: running(cp1Node, testTargetVersion),
 					cp2IP: running(cp2Node, testTargetVersion),
 				},
-				upgradeErr: &RejectedError{Message: "Talos is not installed"},
+				upgradeErr: &outcome.RejectedError{Message: "Talos is not installed"},
 			},
 			objs:          controlPlanes(),
 			wantErr:       reconcile.TerminalError(nil),
@@ -1313,7 +1314,7 @@ func TestNextControlPlaneStep(t *testing.T) {
 		node(cp1, cp1IP, running(cp1Node, testTargetVersion)),
 		node(cp2, cp2IP, running(cp2Node, testTargetVersion)),
 	}
-	rollback := &RejectedError{Message: "Control plane node " + cp0 + " booted Talos " + oldTalosVersion + " instead of " + testTargetVersion + "; Talos rolled back the upgrade"}
+	rollback := &outcome.RejectedError{Message: "Control plane node " + cp0 + " booted Talos " + oldTalosVersion + " instead of " + testTargetVersion + "; Talos rolled back the upgrade"}
 	// installedOn is the install recorded for the first node.
 	installedOn := func(boot, version string) *talosv1alpha3.InstallStatus {
 		return &talosv1alpha3.InstallStatus{BootID: boot, OSVersion: version}
@@ -1355,7 +1356,7 @@ func TestNextControlPlaneStep(t *testing.T) {
 			name:       "installs recorded on two nodes",
 			nodes:      twoRecorded,
 			wantAction: reportError,
-			wantErr:    &RejectedError{Message: "Control plane nodes " + cp0 + " and " + cp1 + " both have an install recorded; only one control plane may upgrade at a time"},
+			wantErr:    &outcome.RejectedError{Message: "Control plane nodes " + cp0 + " and " + cp1 + " both have an install recorded; only one control plane may upgrade at a time"},
 		},
 		{
 			name:       "node not ready",

@@ -6,8 +6,8 @@ import "context"
 // new Talos version. Credentials and node IPs are passed per call so one
 // implementation serves every cluster.
 //
-// Unreachable nodes (e.g. rebooting) return *RetryError; requests Talos
-// refuses for good return *RejectedError.
+// Unreachable nodes (e.g. rebooting) return *outcome.RetryError; requests Talos
+// refuses for good return *outcome.RejectedError.
 type TalosUpgrader interface {
 	// Node reports the node's lifecycle state, Talos version, and readiness.
 	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)

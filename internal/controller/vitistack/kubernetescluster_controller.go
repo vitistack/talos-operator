@@ -29,6 +29,7 @@ import (
 	"github.com/vitistack/common/pkg/tracing/vititracer"
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	vitistackv1alpha3ac "github.com/vitistack/common/pkg/v1alpha3/applyconfiguration/pkg/v1alpha3"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -266,7 +267,7 @@ func (r *KubernetesClusterReconciler) secretValue(ctx context.Context, namespace
 	if apierrors.IsNotFound(err) {
 		return nil, &stepError{
 			Reason: reasonWaitingForCredentials,
-			Err:    &RetryError{Message: "Waiting for Secret " + name, RetryAfter: requeueUpgradeWait, Err: err},
+			Err:    &outcome.RetryError{Message: "Waiting for Secret " + name, RetryAfter: requeueUpgradeWait, Err: err},
 		}
 	}
 	if err != nil {

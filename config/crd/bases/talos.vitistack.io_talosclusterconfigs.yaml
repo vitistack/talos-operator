@@ -1,0 +1,262 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: talosclusterconfigs.talos.vitistack.io
+spec:
+  group: talos.vitistack.io
+  names:
+    kind: TalosClusterConfig
+    listKind: TalosClusterConfigList
+    plural: talosclusterconfigs
+    singular: talosclusterconfig
+  scope: Cluster
+  versions:
+  - name: v1alpha3
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TalosClusterConfig holds a class's cluster-wide Talos settings, referenced
+          by the class's clusterProvider.parametersRef.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TalosClusterConfigSpec holds the cluster-wide Talos settings of a class.
+              It holds no versions; changes roll out to every cluster of the class.
+            properties:
+              endpoint:
+                description: EndpointConfig says how the cluster's API endpoint is
+                  provided.
+                properties:
+                  loadBalancerProvider:
+                    description: |-
+                      LoadBalancerProvider is the load balancer behind a networkconfiguration
+                      endpoint, e.g. nam or static-ip-operator.
+                    type: string
+                  mode:
+                    description: EndpointMode is how the Kubernetes API endpoint is
+                      provided.
+                    enum:
+                    - networkconfiguration
+                    - talosvip
+                    - custom
+                    type: string
+                type: object
+              kubernetes:
+                description: KubernetesConfig is the Kubernetes part of the cluster
+                  config.
+                properties:
+                  apiServer:
+                    description: APIServerConfig configures the Kubernetes API server.
+                    properties:
+                      auditPolicy:
+                        description: AuditPolicyConfig points at the API server audit
+                          policy.
+                        properties:
+                          configMapRef:
+                            description: ConfigMapKeyReference is a key in a ConfigMap.
+                            properties:
+                              key:
+                                minLength: 1
+                                type: string
+                              name:
+                                minLength: 1
+                                type: string
+                              namespace:
+                                minLength: 1
+                                type: string
+                            required:
+                            - key
+                            - name
+                            - namespace
+                            type: object
+                        required:
+                        - configMapRef
+                        type: object
+                      oidc:
+                        description: OIDCConfig configures API server OIDC authentication.
+                        properties:
+                          clientID:
+                            minLength: 1
+                            type: string
+                          groupsClaim:
+                            type: string
+                          groupsPrefix:
+                            type: string
+                          issuerURL:
+                            minLength: 1
+                            type: string
+                          requiredClaims:
+                            additionalProperties:
+                              type: string
+                            description: RequiredClaims may use {{ .ClusterID }}.
+                            type: object
+                          signingAlgs:
+                            items:
+                              type: string
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          usernameClaim:
+                            type: string
+                          usernamePrefix:
+                            type: string
+                        required:
+                        - clientID
+                        - issuerURL
+                        type: object
+                      podSecurity:
+                        description: PodSecurityConfig configures the Pod Security
+                          admission plugin.
+                        properties:
+                          exemptNamespaces:
+                            items:
+                              type: string
+                            type: array
+                            x-kubernetes-list-type: set
+                        type: object
+                    type: object
+                  bootstrapManifests:
+                    description: |-
+                      BootstrapManifests are applied once when the cluster is initialized;
+                      later changes don't reach running clusters.
+                    items:
+                      description: |-
+                        BootstrapManifest is one manifest applied at initialization: a URL or a
+                        Secret holding credentials.
+                      properties:
+                        secretRef:
+                          description: SecretReference names a Secret.
+                          properties:
+                            name:
+                              minLength: 1
+                              type: string
+                            namespace:
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          - namespace
+                          type: object
+                        url:
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: exactly one of url and secretRef must be set
+                        rule: has(self.url) != has(self.secretRef)
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  cni:
+                    description: CNIConfig is the cluster's CNI.
+                    properties:
+                      manifests:
+                        description: Manifests are URLs of CNI manifests.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    type: object
+                  discovery:
+                    description: Discovery is Talos cluster discovery.
+                    properties:
+                      enabled:
+                        type: boolean
+                    type: object
+                  kubeProxy:
+                    description: Toggle switches a Talos feature. Enabled nil means
+                      the Talos default.
+                    properties:
+                      enabled:
+                        type: boolean
+                    type: object
+                type: object
+            type: object
+          status:
+            description: TalosClusterConfigStatus is the observed TalosClusterConfig.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

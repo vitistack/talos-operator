@@ -17,16 +17,20 @@ recorded in [adrs/](adrs/README.md); what is built and what is next is in
 internal/controller/vitistack         internal/talos      (Talos gRPC + config gen)
   - KubernetesClusterReconciler       internal/workload   (target K8s client-go)
   - phases (ensure<Thing>)              - Talos machinery SDK, gRPC, mTLS
-  - consumer interfaces:                - config generation (planned)
-      TalosUpgrader                      - workload K8s node/drain ops
-      WorkloadClient                    - hides wire types & Talos/gRPC quirks
-      ConfigBuilder (planned)                |
-  - domain vocabulary:                       |
-      NodeInfo, NodeState, EtcdHealth,       |
-      RetryError, RejectedError              |
+  - TalosUpgrader, WorkloadClient       - config generation, image factory
+  - NodeInfo, NodeState, EtcdHealth     - workload K8s node/drain ops
+internal/controller/talos               - hides wire types & Talos/gRPC quirks
+  - TalosConfigReconciler                    |
+    (bootstrap provider, ADR 0025)           |
+  - ConfigBuilder, MachineIntent             |
+internal/controller/outcome                  |
+  - RetryError, RejectedError                |
         ^                                    |
         +------------ imports ---------------+
 ```
+
+Each controller package declares the interfaces it calls. `outcome` holds the
+two errors every adapter returns, so both controller packages share them.
 
 The controller package owns both the interfaces and the domain types they use,
 and never imports `internal/talos` or `internal/workload`. Both adapters

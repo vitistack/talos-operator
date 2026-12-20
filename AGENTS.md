@@ -16,6 +16,8 @@ Multi-group layout (`multigroup: true` in `PROJECT`). Shared API types live in
 cmd/main.go                        Manager entry (wiring only)
 api/talos/v1alpha3/*               Local talos.vitistack.io types (kubebuilder create api)
 internal/controller/vitistack/*    Reconcilers for the vitistack group
+internal/controller/talos/*        Reconcilers for the talos group (bootstrap provider)
+internal/controller/outcome        RetryError, RejectedError shared by adapters
 internal/talos/*                   Talos adapter (hand-written)
 internal/workload/*                Workload cluster adapter (hand-written)
 config/rbac/role.yaml              Generated RBAC (DO NOT EDIT)

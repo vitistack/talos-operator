@@ -21,9 +21,24 @@ resources:
 - api:
     crdVersion: v1
     namespaced: true
+  controller: true
   domain: vitistack.io
   group: talos
   kind: TalosConfig
+  path: github.com/vitistack/talos-operator/api/talos/v1alpha3
+  version: v1alpha3
+- api:
+    crdVersion: v1
+  domain: vitistack.io
+  group: talos
+  kind: TalosConfigTemplate
+  path: github.com/vitistack/talos-operator/api/talos/v1alpha3
+  version: v1alpha3
+- api:
+    crdVersion: v1
+  domain: vitistack.io
+  group: talos
+  kind: TalosClusterConfig
   path: github.com/vitistack/talos-operator/api/talos/v1alpha3
   version: v1alpha3
 version: "3"

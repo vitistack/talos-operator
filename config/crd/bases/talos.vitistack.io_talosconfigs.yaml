@@ -39,12 +39,320 @@ spec:
           metadata:
             type: object
           spec:
-            description: TalosConfigSpec is the Talos bootstrap config of one Machine.
+            description: |-
+              TalosConfigSpec is the Talos bootstrap config of one Machine. Whoever
+              creates the Machine fills it in: the per-machine fields, and a copy of the
+              class's template, so a later template edit doesn't reach the Machine.
+            properties:
+              clusterName:
+                description: ClusterName is the KubernetesCluster in the TalosConfig's
+                  namespace.
+                minLength: 1
+                type: string
+              labels:
+                additionalProperties:
+                  type: string
+                description: Labels are the Kubernetes Node labels.
+                type: object
+              osVersion:
+                description: OSVersion is the Talos version, e.g. v1.14.2.
+                minLength: 1
+                type: string
+              role:
+                description: Role is a Machine's role in its cluster.
+                enum:
+                - controlplane
+                - worker
+                type: string
+              taints:
+                description: Taints are the Kubernetes Node taints.
+                items:
+                  description: |-
+                    The node this Taint is attached to has the "effect" on
+                    any pod that does not tolerate the Taint.
+                  properties:
+                    effect:
+                      description: |-
+                        Required. The effect of the taint on pods
+                        that do not tolerate the taint.
+                        Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
+                      type: string
+                    key:
+                      description: Required. The taint key to be applied to a node.
+                      type: string
+                    timeAdded:
+                      description: TimeAdded represents the time at which the taint
+                        was added.
+                      format: date-time
+                      type: string
+                    value:
+                      description: The taint value corresponding to the taint key.
+                      type: string
+                  required:
+                  - effect
+                  - key
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              template:
+                description: Template is a copy of the template's spec.
+                properties:
+                  image:
+                    description: |-
+                      InstallerImage declares the image factory installer the Machines boot and
+                      install (ADR 0019).
+                    properties:
+                      extensions:
+                        description: |-
+                          Extensions are system extensions baked into the image, e.g.
+                          siderolabs/iscsi-tools.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: set
+                      factory:
+                        description: Factory is the image factory host, e.g. factory.sky.nhn.no.
+                        minLength: 1
+                        type: string
+                      platform:
+                        description: |-
+                          Platform is the Talos platform, e.g. nocloud. It must match a data
+                          format the machine provider delivers.
+                        minLength: 1
+                        type: string
+                    required:
+                    - factory
+                    - platform
+                    type: object
+                  kubelet:
+                    description: KubeletIntent configures the kubelet.
+                    properties:
+                      extraArgs:
+                        additionalProperties:
+                          type: string
+                        type: object
+                    type: object
+                  machineClasses:
+                    additionalProperties:
+                      description: |-
+                        MachineClassIntent is what Machines of one machine class add, e.g. GPU
+                        drivers.
+                      properties:
+                        extensions:
+                          description: Extensions are added to the image's extensions.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        kernelModules:
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                      type: object
+                    description: |-
+                      MachineClasses adds settings for Machines of a machine class, keyed by
+                      class name.
+                    type: object
+                  network:
+                    description: |-
+                      NetworkIntent is the network every Machine of the template gets. Addresses
+                      are per Machine and come from its NetworkConfiguration.
+                    properties:
+                      hostDNS:
+                        description: HostDNS configures Talos' host DNS resolver.
+                        properties:
+                          enabled:
+                            type: boolean
+                          forwardKubeDNSToHost:
+                            type: boolean
+                        type: object
+                      links:
+                        description: |-
+                          Links name network links by hardware, never by kernel name, which
+                          depends on the image.
+                        items:
+                          description: Link is one network link, named by an alias
+                            and selected by hardware.
+                          properties:
+                            alias:
+                              description: Alias is the link's name in the Talos config,
+                                e.g. net0.
+                              minLength: 1
+                              type: string
+                            mtu:
+                              format: int32
+                              maximum: 9216
+                              minimum: 576
+                              type: integer
+                            select:
+                              description: LinkSelector selects a link by hardware.
+                              properties:
+                                mac:
+                                  description: |-
+                                    MAC selects by MAC address. primary is the first interface in
+                                    Machine.status.hardware.interfaces.
+                                  enum:
+                                  - primary
+                                  type: string
+                              required:
+                              - mac
+                              type: object
+                          required:
+                          - alias
+                          - select
+                          type: object
+                        maxItems: 1
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - alias
+                        x-kubernetes-list-type: map
+                      nameservers:
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      timeServers:
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    type: object
+                  patches:
+                    description: |-
+                      Patches are raw Talos config patches, applied in order to the Talos
+                      versions they declare.
+                    items:
+                      description: VersionedPatch is a raw Talos config patch for
+                        a range of Talos versions.
+                      properties:
+                        osVersions:
+                          description: OSVersions is a semver constraint, e.g. ">=1.12.0
+                            <1.14.0".
+                          minLength: 1
+                          type: string
+                        patch:
+                          description: Patch is a strategic merge patch in YAML.
+                          minLength: 1
+                          type: string
+                      required:
+                      - osVersions
+                      - patch
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - image
+                type: object
+              templateRef:
+                description: TemplateRef is the template the spec was copied from
+                  (display).
+                properties:
+                  group:
+                    minLength: 1
+                    type: string
+                  kind:
+                    minLength: 1
+                    type: string
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - group
+                - kind
+                - name
+                type: object
+              version:
+                description: Version is the Kubernetes version, e.g. 1.33.2.
+                minLength: 1
+                type: string
+            required:
+            - clusterName
+            - osVersion
+            - role
+            - template
+            - version
             type: object
           status:
-            description: TalosConfigStatus is the observed state of the Machine's
-              Talos config.
+            description: |-
+              TalosConfigStatus is the generic bootstrap contract (proposal §8.2), the
+              Talos-specific display fields, and the install record.
             properties:
+              conditions:
+                description: Conditions are Accepted and BootstrapReady.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              configHash:
+                description: ConfigHash is the SHA-256 of the rendered data, e.g.
+                  sha256:3f1c....
+                type: string
+              dataFormat:
+                description: DataFormat is how the machine provider delivers the data,
+                  e.g. nocloud.
+                type: string
+              dataSecretName:
+                description: DataSecretName is the Secret with the data to deliver
+                  at first boot.
+                type: string
+              image:
+                description: Image is the image to boot.
+                type: string
               install:
                 description: |-
                   Install is the in-place OS install the cluster provider started on the
@@ -63,6 +371,24 @@ spec:
                 required:
                 - bootID
                 - osVersion
+                type: object
+              observedGeneration:
+                format: int64
+                type: integer
+              renderedContract:
+                description: RenderedContract is the Talos config contract rendered,
+                  e.g. v1.14.
+                type: string
+              schematicID:
+                description: SchematicID is the image factory schematic of Image.
+                type: string
+              versions:
+                description: Versions are the versions the data was rendered for (display).
+                properties:
+                  kubernetes:
+                    type: string
+                  os:
+                    type: string
                 type: object
             type: object
         type: object

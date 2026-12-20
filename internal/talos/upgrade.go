@@ -13,7 +13,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/resources/config"
 
-	"github.com/vitistack/talos-operator/internal/controller/vitistack"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 )
 
 // systemContainerd is where talosctl pulls installer images; the installer
@@ -55,7 +55,7 @@ func (c *Client) Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosV
 
 	mc, err := safe.StateGetByID[*config.MachineConfig](ctx, tc.COSI, config.ActiveID)
 	if state.IsNotFoundError(err) {
-		return &vitistack.RejectedError{Message: "Talos node has no machine configuration", Err: fmt.Errorf("reading machine config of %s: %w", nodeIP, err)}
+		return &outcome.RejectedError{Message: "Talos node has no machine configuration", Err: fmt.Errorf("reading machine config of %s: %w", nodeIP, err)}
 	}
 	if err != nil {
 		return c.mapError(err, "reading machine config of "+nodeIP)
@@ -66,7 +66,7 @@ func (c *Client) Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosV
 	}
 	image, err := installerImage(current, talosVersion)
 	if err != nil {
-		return &vitistack.RejectedError{Message: "Talos node has no installer image configured", Err: fmt.Errorf("upgrading %s: %w", nodeIP, err)}
+		return &outcome.RejectedError{Message: "Talos node has no installer image configured", Err: fmt.Errorf("upgrading %s: %w", nodeIP, err)}
 	}
 
 	pull, err := tc.ImageClient.Pull(ctx, &machine.ImageServicePullRequest{Containerd: systemContainerd, ImageRef: image})

@@ -1,0 +1,199 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: talosconfigtemplates.talos.vitistack.io
+spec:
+  group: talos.vitistack.io
+  names:
+    kind: TalosConfigTemplate
+    listKind: TalosConfigTemplateList
+    plural: talosconfigtemplates
+    singular: talosconfigtemplate
+  scope: Cluster
+  versions:
+  - name: v1alpha3
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TalosConfigTemplate is a class's Talos config template. Whoever creates a
+          Machine copies its spec into the Machine's TalosConfig.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TalosConfigTemplateSpec is the Talos config intent a class gives its
+              Machines. It holds no versions: the bootstrap provider renders it for each
+              Machine's Talos version, and an edit reaches a Machine only when the
+              Machine is created or upgraded (ADR 0024).
+            properties:
+              image:
+                description: |-
+                  InstallerImage declares the image factory installer the Machines boot and
+                  install (ADR 0019).
+                properties:
+                  extensions:
+                    description: |-
+                      Extensions are system extensions baked into the image, e.g.
+                      siderolabs/iscsi-tools.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                  factory:
+                    description: Factory is the image factory host, e.g. factory.sky.nhn.no.
+                    minLength: 1
+                    type: string
+                  platform:
+                    description: |-
+                      Platform is the Talos platform, e.g. nocloud. It must match a data
+                      format the machine provider delivers.
+                    minLength: 1
+                    type: string
+                required:
+                - factory
+                - platform
+                type: object
+              kubelet:
+                description: KubeletIntent configures the kubelet.
+                properties:
+                  extraArgs:
+                    additionalProperties:
+                      type: string
+                    type: object
+                type: object
+              machineClasses:
+                additionalProperties:
+                  description: |-
+                    MachineClassIntent is what Machines of one machine class add, e.g. GPU
+                    drivers.
+                  properties:
+                    extensions:
+                      description: Extensions are added to the image's extensions.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: set
+                    kernelModules:
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: set
+                  type: object
+                description: |-
+                  MachineClasses adds settings for Machines of a machine class, keyed by
+                  class name.
+                type: object
+              network:
+                description: |-
+                  NetworkIntent is the network every Machine of the template gets. Addresses
+                  are per Machine and come from its NetworkConfiguration.
+                properties:
+                  hostDNS:
+                    description: HostDNS configures Talos' host DNS resolver.
+                    properties:
+                      enabled:
+                        type: boolean
+                      forwardKubeDNSToHost:
+                        type: boolean
+                    type: object
+                  links:
+                    description: |-
+                      Links name network links by hardware, never by kernel name, which
+                      depends on the image.
+                    items:
+                      description: Link is one network link, named by an alias and
+                        selected by hardware.
+                      properties:
+                        alias:
+                          description: Alias is the link's name in the Talos config,
+                            e.g. net0.
+                          minLength: 1
+                          type: string
+                        mtu:
+                          format: int32
+                          maximum: 9216
+                          minimum: 576
+                          type: integer
+                        select:
+                          description: LinkSelector selects a link by hardware.
+                          properties:
+                            mac:
+                              description: |-
+                                MAC selects by MAC address. primary is the first interface in
+                                Machine.status.hardware.interfaces.
+                              enum:
+                              - primary
+                              type: string
+                          required:
+                          - mac
+                          type: object
+                      required:
+                      - alias
+                      - select
+                      type: object
+                    maxItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - alias
+                    x-kubernetes-list-type: map
+                  nameservers:
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  timeServers:
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
+              patches:
+                description: |-
+                  Patches are raw Talos config patches, applied in order to the Talos
+                  versions they declare.
+                items:
+                  description: VersionedPatch is a raw Talos config patch for a range
+                    of Talos versions.
+                  properties:
+                    osVersions:
+                      description: OSVersions is a semver constraint, e.g. ">=1.12.0
+                        <1.14.0".
+                      minLength: 1
+                      type: string
+                    patch:
+                      description: Patch is a strategic merge patch in YAML.
+                      minLength: 1
+                      type: string
+                  required:
+                  - osVersions
+                  - patch
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+            required:
+            - image
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

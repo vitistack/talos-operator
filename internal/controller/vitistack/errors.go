@@ -2,8 +2,8 @@ package vitistack
 
 import (
 	"errors"
-	"time"
 
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -18,46 +18,10 @@ const (
 	reasonTransientError = "TransientError"
 )
 
-// RetryError means the node or API cannot answer right now, e.g. while it
-// reboots. The reconciler requeues after RetryAfter without returning an error.
-type RetryError struct {
-	// Message is safe to show in status conditions.
-	Message    string
-	RetryAfter time.Duration
-	Err        error
-}
-
-func (e *RetryError) Error() string {
-	if e.Err == nil {
-		return e.Message
-	}
-	return e.Message + ": " + e.Err.Error()
-}
-
-func (e *RetryError) Unwrap() error { return e.Err }
-
-// RejectedError means retrying cannot help, e.g. an invalid config or an
-// unsupported version. The reconciler sets FatalError and stops until the spec
-// changes.
-type RejectedError struct {
-	// Message is safe to show in status conditions.
-	Message string
-	Err     error
-}
-
-func (e *RejectedError) Error() string {
-	if e.Err == nil {
-		return e.Message
-	}
-	return e.Message + ": " + e.Err.Error()
-}
-
-func (e *RejectedError) Unwrap() error { return e.Err }
-
 // stepError records how a failed reconcile step is reported in status, so the
 // phase can return one error and errorResult can handle it in one place.
 type stepError struct {
-	// Reason is the condition reason when the wrapped error is a *RetryError.
+	// Reason is the condition reason when the wrapped error is a *outcome.RetryError.
 	Reason string
 	// Message is safe to show in status conditions for unexpected errors.
 	Message string
@@ -72,7 +36,7 @@ func (e *stepError) Unwrap() error { return e.Err }
 // returns what controller-runtime should do with it. It is the only place the
 // upgrade phase checks for RetryError and RejectedError.
 func errorResult(statusPatch *kcStatusPatch, err error) (ctrl.Result, error) {
-	if e, ok := errors.AsType[*RejectedError](err); ok {
+	if e, ok := errors.AsType[*outcome.RejectedError](err); ok {
 		statusPatch.SetCondition(fatalCondition(e.Message))
 		return ctrl.Result{}, reconcile.TerminalError(err)
 	}
@@ -81,7 +45,7 @@ func errorResult(statusPatch *kcStatusPatch, err error) (ctrl.Result, error) {
 		statusPatch.SetCondition(upgradingCondition(reasonTransientError, "Could not upgrade the cluster"))
 		return ctrl.Result{}, err
 	}
-	if e, ok := errors.AsType[*RetryError](err); ok {
+	if e, ok := errors.AsType[*outcome.RetryError](err); ok {
 		statusPatch.SetCondition(upgradingCondition(step.Reason, e.Message))
 		return ctrl.Result{RequeueAfter: e.RetryAfter}, nil
 	}

@@ -1,0 +1,33 @@
+apiVersion: talos.vitistack.io/v1alpha3
+kind: TalosClusterConfig
+metadata:
+  labels:
+    app.kubernetes.io/name: talos-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: standard
+spec:
+  endpoint:
+    mode: networkconfiguration          # networkconfiguration | talosvip | custom
+    loadBalancerProvider: nam           # networkconfiguration: nam | static-ip-operator
+  kubernetes:
+    apiServer:
+      oidc:
+        issuerURL: https://auth.ror.nhn.no
+        clientID: clusterauth
+        usernameClaim: email
+        usernamePrefix: "sso:"
+        groupsClaim: groups
+        groupsPrefix: "sso:"
+        signingAlgs: [RS512]
+        requiredClaims: { clusterID: "{{ .ClusterID }}" }
+      podSecurity: { exemptNamespaces: [argocd, falco] }
+      auditPolicy: { configMapRef: { name: audit-policy, namespace: vitistack, key: policy.yaml } }
+    kubeProxy: { enabled: false }
+    discovery: { enabled: false }
+    cni:
+      manifests:
+        - https://helsegitlab.nhn.no/ossplattformen/bootstrap/-/raw/main/cni/cilium/cilium-vxlan-1-18-9.yaml
+    # Applied once at initialization; later changes don't reach running clusters.
+    bootstrapManifests:
+      - url: https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+      - secretRef: { name: devops-deploy-token-bootstrap, namespace: vitistack }   # credentials only by reference

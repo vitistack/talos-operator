@@ -6,6 +6,7 @@ import (
 	"time"
 
 	vitistackv1alpha3ac "github.com/vitistack/common/pkg/v1alpha3/applyconfiguration/pkg/v1alpha3"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -29,7 +30,7 @@ func TestErrorResult(t *testing.T) {
 	}{
 		{
 			name: "retry requeues with the step reason and the adapter message",
-			err: &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: &RetryError{
+			err: &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: &outcome.RetryError{
 				Message: retryMsg, RetryAfter: time.Minute, Err: errBoom,
 			}},
 			wantResult:    ctrl.Result{RequeueAfter: time.Minute},
@@ -39,7 +40,7 @@ func TestErrorResult(t *testing.T) {
 		},
 		{
 			name: "rejected is fatal and terminal",
-			err: &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: &RejectedError{
+			err: &stepError{Reason: reasonNodeUnreachable, Message: stepMsg, Err: &outcome.RejectedError{
 				Message: "Unsupported version", Err: errBoom,
 			}},
 			wantErr:       reconcile.TerminalError(nil),

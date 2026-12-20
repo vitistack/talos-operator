@@ -38,6 +38,74 @@ func Parser() *typed.Parser {
 var parserOnce sync.Once
 var parser *typed.Parser
 var schemaYAML = typed.YAMLObject(`types:
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.APIServerConfig
+  map:
+    fields:
+    - name: auditPolicy
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.AuditPolicyConfig
+    - name: oidc
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.OIDCConfig
+    - name: podSecurity
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.PodSecurityConfig
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.AuditPolicyConfig
+  map:
+    fields:
+    - name: configMapRef
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.ConfigMapKeyReference
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.BootstrapManifest
+  map:
+    fields:
+    - name: secretRef
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.SecretReference
+    - name: url
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.CNIConfig
+  map:
+    fields:
+    - name: manifests
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.ConfigMapKeyReference
+  map:
+    fields:
+    - name: key
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+    - name: namespace
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.EndpointConfig
+  map:
+    fields:
+    - name: loadBalancerProvider
+      type:
+        scalar: string
+    - name: mode
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.EndpointMode
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.EndpointMode
+  scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.HostDNS
+  map:
+    fields:
+    - name: enabled
+      type:
+        scalar: boolean
+    - name: forwardKubeDNSToHost
+      type:
+        scalar: boolean
 - name: com.github.vitistack.talos-operator.api.talos.v1alpha3.InstallStatus
   map:
     fields:
@@ -47,6 +115,202 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: osVersion
       type:
         scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.InstallerImage
+  map:
+    fields:
+    - name: extensions
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: factory
+      type:
+        scalar: string
+    - name: platform
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.KubeletIntent
+  map:
+    fields:
+    - name: extraArgs
+      type:
+        map:
+          elementType:
+            scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.KubernetesConfig
+  map:
+    fields:
+    - name: apiServer
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.APIServerConfig
+    - name: bootstrapManifests
+      type:
+        list:
+          elementType:
+            namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.BootstrapManifest
+          elementRelationship: atomic
+    - name: cni
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.CNIConfig
+    - name: discovery
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.Toggle
+    - name: kubeProxy
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.Toggle
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.Link
+  map:
+    fields:
+    - name: alias
+      type:
+        scalar: string
+    - name: mtu
+      type:
+        scalar: numeric
+    - name: select
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.LinkSelector
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.LinkSelector
+  map:
+    fields:
+    - name: mac
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.MachineClassIntent
+  map:
+    fields:
+    - name: extensions
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+    - name: kernelModules
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.NetworkIntent
+  map:
+    fields:
+    - name: hostDNS
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.HostDNS
+    - name: links
+      type:
+        list:
+          elementType:
+            namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.Link
+          elementRelationship: associative
+          keys:
+          - alias
+    - name: nameservers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+    - name: timeServers
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.OIDCConfig
+  map:
+    fields:
+    - name: clientID
+      type:
+        scalar: string
+    - name: groupsClaim
+      type:
+        scalar: string
+    - name: groupsPrefix
+      type:
+        scalar: string
+    - name: issuerURL
+      type:
+        scalar: string
+    - name: requiredClaims
+      type:
+        map:
+          elementType:
+            scalar: string
+    - name: signingAlgs
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+    - name: usernameClaim
+      type:
+        scalar: string
+    - name: usernamePrefix
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.PodSecurityConfig
+  map:
+    fields:
+    - name: exemptNamespaces
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: associative
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.Role
+  scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.SecretReference
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+    - name: namespace
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosClusterConfig
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosClusterConfigSpec
+    - name: status
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosClusterConfigStatus
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosClusterConfigSpec
+  map:
+    fields:
+    - name: endpoint
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.EndpointConfig
+    - name: kubernetes
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.KubernetesConfig
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosClusterConfigStatus
+  map:
+    fields:
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: observedGeneration
+      type:
+        scalar: numeric
 - name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfig
   map:
     fields:
@@ -67,22 +331,188 @@ var schemaYAML = typed.YAMLObject(`types:
         namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigStatus
 - name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigSpec
   map:
-    elementType:
-      scalar: untyped
-      list:
-        elementType:
-          namedType: __untyped_atomic_
-        elementRelationship: atomic
-      map:
-        elementType:
-          namedType: __untyped_deduced_
-        elementRelationship: separable
+    fields:
+    - name: clusterName
+      type:
+        scalar: string
+    - name: labels
+      type:
+        map:
+          elementType:
+            scalar: string
+    - name: osVersion
+      type:
+        scalar: string
+    - name: role
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.Role
+    - name: taints
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.core.v1.Taint
+          elementRelationship: atomic
+    - name: template
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigTemplateSpec
+    - name: templateRef
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.TemplateReference
+    - name: version
+      type:
+        scalar: string
 - name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigStatus
   map:
     fields:
+    - name: conditions
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+          elementRelationship: associative
+          keys:
+          - type
+    - name: configHash
+      type:
+        scalar: string
+    - name: dataFormat
+      type:
+        scalar: string
+    - name: dataSecretName
+      type:
+        scalar: string
+    - name: image
+      type:
+        scalar: string
     - name: install
       type:
         namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.InstallStatus
+    - name: observedGeneration
+      type:
+        scalar: numeric
+    - name: renderedContract
+      type:
+        scalar: string
+    - name: schematicID
+      type:
+        scalar: string
+    - name: versions
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.Versions
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigTemplate
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigTemplateSpec
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TalosConfigTemplateSpec
+  map:
+    fields:
+    - name: image
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.InstallerImage
+    - name: kubelet
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.KubeletIntent
+    - name: machineClasses
+      type:
+        map:
+          elementType:
+            namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.MachineClassIntent
+    - name: network
+      type:
+        namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.NetworkIntent
+    - name: patches
+      type:
+        list:
+          elementType:
+            namedType: com.github.vitistack.talos-operator.api.talos.v1alpha3.VersionedPatch
+          elementRelationship: atomic
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.TemplateReference
+  map:
+    fields:
+    - name: group
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.Toggle
+  map:
+    fields:
+    - name: enabled
+      type:
+        scalar: boolean
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.VersionedPatch
+  map:
+    fields:
+    - name: osVersions
+      type:
+        scalar: string
+    - name: patch
+      type:
+        scalar: string
+- name: com.github.vitistack.talos-operator.api.talos.v1alpha3.Versions
+  map:
+    fields:
+    - name: kubernetes
+      type:
+        scalar: string
+    - name: os
+      type:
+        scalar: string
+- name: io.k8s.api.core.v1.Taint
+  map:
+    fields:
+    - name: effect
+      type:
+        namedType: io.k8s.api.core.v1.TaintEffect
+    - name: key
+      type:
+        scalar: string
+    - name: timeAdded
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+    - name: value
+      type:
+        scalar: string
+- name: io.k8s.api.core.v1.TaintEffect
+  scalar: string
+- name: io.k8s.apimachinery.pkg.apis.meta.v1.Condition
+  map:
+    fields:
+    - name: lastTransitionTime
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+    - name: message
+      type:
+        scalar: string
+    - name: observedGeneration
+      type:
+        scalar: numeric
+    - name: reason
+      type:
+        scalar: string
+    - name: status
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ConditionStatus
+    - name: type
+      type:
+        scalar: string
+- name: io.k8s.apimachinery.pkg.apis.meta.v1.ConditionStatus
+  scalar: string
 - name: io.k8s.apimachinery.pkg.apis.meta.v1.FieldsV1
   map:
     elementType:

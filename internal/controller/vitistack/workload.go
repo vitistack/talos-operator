@@ -6,8 +6,8 @@ import "context"
 // Kubernetes API. The kubeconfig is passed per call so one implementation
 // serves every cluster.
 //
-// An unreachable API returns *RetryError; requests that can never succeed
-// return *RejectedError.
+// An unreachable API returns *outcome.RetryError; requests that can never succeed
+// return *outcome.RejectedError.
 type WorkloadClient interface {
 	// Drain cordons the node and evicts its pods through the Eviction API, so
 	// PodDisruptionBudgets are respected. It never deletes pods directly and

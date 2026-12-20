@@ -17,22 +17,101 @@ limitations under the License.
 package v1alpha3
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// TalosConfigSpec is the Talos bootstrap config of one Machine.
+// TalosConfigSpec is the Talos bootstrap config of one Machine. Whoever
+// creates the Machine fills it in: the per-machine fields, and a copy of the
+// class's template, so a later template edit doesn't reach the Machine.
 type TalosConfigSpec struct {
-	// TODO: add the fields of proposal-v1alpha3 examples/providers/talos/talosconfig.yaml
-	// when the bootstrap provider is built; the install record needs none of them.
+	// ClusterName is the KubernetesCluster in the TalosConfig's namespace.
+	// +kubebuilder:validation:MinLength=1
+	ClusterName string `json:"clusterName"`
+	Role        Role   `json:"role"`
+	// Version is the Kubernetes version, e.g. 1.33.2.
+	// +kubebuilder:validation:MinLength=1
+	Version string `json:"version"`
+	// OSVersion is the Talos version, e.g. v1.14.2.
+	// +kubebuilder:validation:MinLength=1
+	OSVersion string `json:"osVersion"`
+	// Labels are the Kubernetes Node labels.
+	// +optional
+	Labels map[string]string `json:"labels,omitempty"`
+	// Taints are the Kubernetes Node taints.
+	// +optional
+	// +listType=atomic
+	Taints []corev1.Taint `json:"taints,omitempty"`
+	// TemplateRef is the template the spec was copied from (display).
+	// +optional
+	TemplateRef *TemplateReference `json:"templateRef,omitempty"`
+	// Template is a copy of the template's spec.
+	Template TalosConfigTemplateSpec `json:"template"`
 }
 
-// TalosConfigStatus is the observed state of the Machine's Talos config.
+// Role is a Machine's role in its cluster.
+// +kubebuilder:validation:Enum=controlplane;worker
+type Role string
+
+// Roles, the values of the vitistack.io/role label.
+const (
+	RoleControlPlane Role = "controlplane"
+	RoleWorker       Role = "worker"
+)
+
+// TemplateReference names a bootstrap config template.
+type TemplateReference struct {
+	// +kubebuilder:validation:MinLength=1
+	Group string `json:"group"`
+	// +kubebuilder:validation:MinLength=1
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+}
+
+// TalosConfigStatus is the generic bootstrap contract (proposal §8.2), the
+// Talos-specific display fields, and the install record.
 type TalosConfigStatus struct {
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// DataSecretName is the Secret with the data to deliver at first boot.
+	// +optional
+	DataSecretName string `json:"dataSecretName,omitempty"`
+	// DataFormat is how the machine provider delivers the data, e.g. nocloud.
+	// +optional
+	DataFormat string `json:"dataFormat,omitempty"`
+	// Image is the image to boot.
+	// +optional
+	Image string `json:"image,omitempty"`
+	// +optional
+	Versions *Versions `json:"versions,omitempty"`
+	// Conditions are Accepted and BootstrapReady.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// RenderedContract is the Talos config contract rendered, e.g. v1.14.
+	// +optional
+	RenderedContract string `json:"renderedContract,omitempty"`
+	// SchematicID is the image factory schematic of Image.
+	// +optional
+	SchematicID string `json:"schematicID,omitempty"`
+	// ConfigHash is the SHA-256 of the rendered data, e.g. sha256:3f1c....
+	// +optional
+	ConfigHash string `json:"configHash,omitempty"`
 	// Install is the in-place OS install the cluster provider started on the
 	// Machine and has not finished. At most one per cluster (ADR 0022).
 	// +optional
 	Install *InstallStatus `json:"install,omitempty"`
+}
+
+// Versions are the versions the data was rendered for (display).
+type Versions struct {
+	// +optional
+	Kubernetes string `json:"kubernetes,omitempty"`
+	// +optional
+	OS string `json:"os,omitempty"`
 }
 
 // InstallStatus records an in-place OS install until the node runs it.

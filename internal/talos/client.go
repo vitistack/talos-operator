@@ -5,12 +5,13 @@ package talos
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 
-	"github.com/vitistack/talos-operator/internal/controller/vitistack"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 )
 
 // Config holds the operator-wide settings for talking to Talos nodes.
@@ -21,6 +22,9 @@ type Config struct {
 	InstallTimeout time.Duration
 	// RetryAfter is how long to wait before trying an unreachable node again.
 	RetryAfter time.Duration
+	// HTTPClient talks to the image factory. Its Timeout bounds each request;
+	// nil means http.DefaultClient.
+	HTTPClient *http.Client
 }
 
 // Client talks to Talos nodes. It is safe for concurrent use.
@@ -38,11 +42,11 @@ func NewClient(cfg Config) *Client {
 func connect(ctx context.Context, talosconfig []byte, nodeIP string) (*talosclient.Client, error) {
 	cfg, err := clientconfig.FromBytes(talosconfig)
 	if err != nil {
-		return nil, &vitistack.RejectedError{Message: "Talos client configuration is invalid", Err: err}
+		return nil, &outcome.RejectedError{Message: "Talos client configuration is invalid", Err: err}
 	}
 	tc, err := talosclient.New(ctx, talosclient.WithConfig(cfg), talosclient.WithEndpoints(nodeIP))
 	if err != nil {
-		return nil, &vitistack.RejectedError{Message: "Talos client configuration is invalid", Err: fmt.Errorf("creating Talos client for %s: %w", nodeIP, err)}
+		return nil, &outcome.RejectedError{Message: "Talos client configuration is invalid", Err: fmt.Errorf("creating Talos client for %s: %w", nodeIP, err)}
 	}
 	return tc, nil
 }
