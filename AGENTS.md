@@ -8,11 +8,13 @@ the skills in `.github/skills/` win.
 
 ## Project Structure
 
-Multi-group layout (`multigroup: true` in `PROJECT`). The API types are external
-and live in `github.com/vitistack/common`; there is no local `api/` directory.
+Multi-group layout (`multigroup: true` in `PROJECT`). Shared API types live in
+`github.com/vitistack/common`. Only the Talos bootstrap types
+(`talos.vitistack.io`, e.g. `TalosConfig`) are local, in `api/talos/`.
 
 ```
 cmd/main.go                        Manager entry (wiring only)
+api/talos/v1alpha3/*               Local talos.vitistack.io types (kubebuilder create api)
 internal/controller/vitistack/*    Reconcilers for the vitistack group
 internal/talos/*                   Talos adapter (hand-written)
 internal/workload/*                Workload cluster adapter (hand-written)
@@ -25,7 +27,9 @@ PROJECT                            Kubebuilder metadata (DO NOT EDIT)
 
 ### Never Edit These (Auto-Generated)
 
-- `config/crd/bases/*.yaml` - from `vitistack/common` (`make common-crds`)
+- `config/crd/bases/*.yaml` - from the `api/talos` markers (`make manifests`);
+  the vitistack CRDs are not copied in (`make common-crds` fetches them to
+  `bin/` for envtest)
 - `config/rbac/role.yaml` - from `make manifests`
 - `**/zz_generated.*.go` - from `make generate`
 - generated apply configurations and anything under `vendor/`
@@ -50,9 +54,9 @@ Controller for a type from `vitistack/common`:
 
 ```bash
 kubebuilder create api \
-  --group vitistack --version v1alpha1 --kind <Kind> \
+  --group vitistack --version v1alpha3 --kind <Kind> \
   --controller=true --resource=false \
-  --external-api-path=github.com/vitistack/common/pkg/v1alpha1 \
+  --external-api-path=github.com/vitistack/common/pkg/v1alpha3 \
   --external-api-domain=io \
   --external-api-module=github.com/vitistack/common
 ```
@@ -66,8 +70,10 @@ Omit `@<version>` on `--external-api-module` to use the version in `go.mod`.
 ### RBAC and CRDs
 
 RBAC comes from `+kubebuilder:rbac` markers on the reconciler. Change the marker,
-then run `make manifests`. API types and CRDs live in `github.com/vitistack/common`:
+then run `make manifests`. Shared API types and CRDs live in `github.com/vitistack/common`:
 change them there, bump the module, then run `make common-crds manifests`.
+Local `api/talos` types: change the Go type, then `make manifests generate`
+(CRD, deepcopy, apply configurations).
 
 ### E2E Tests Require an Isolated Kind Cluster
 

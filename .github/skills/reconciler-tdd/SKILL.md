@@ -49,10 +49,16 @@ Always run with `-race`. While iterating:
   `fake.NewClientBuilder().WithScheme(testScheme(t))`, adding
   `WithStatusSubresource(&KubernetesCluster{})` when status is written and
   `WithInterceptorFuncs` to inject API errors (read errors, apply conflicts).
-- Fixtures (`testCluster`, `controlPlanes`, `machine`, `running`,
-  `talosconfigSecret`) and the fakes live in
+- Fixtures (`testCluster`, `testClass`, `controlPlanes`, `machine`,
+  `talosConfig`, `seedRecord`, `running`) and the fakes live in
   `kubernetescluster_controller_unit_test.go`. The base cluster is already
-  managed by v2 and on the `talos` provider; cases change only what they test.
+  managed by v2 and its class names this operator; cases change only what
+  they test. Seed install records with `seedRecord` (a status apply under
+  `StatusFieldOwner`), never in the fixture object: SSA drops only fields the
+  manager owns, so a record set directly would never be cleared.
+- The fake client does not run CRD validation; a status apply the API server
+  rejects (e.g. an empty `status` that SSA turns into `null`) only fails in
+  envtest.
 
 ### Hand-written fakes
 
@@ -86,8 +92,10 @@ function (go-design: observe, decide, act) gets its own plain table
 
 For the reconciler as built today, each return branch has a case:
 
-- object gone; other provider; not managed by v2 (finalizer removed);
-  finalizer added (no external call); deletion removes only our finalizer
+- object gone; class of another provider or missing (finalizer released);
+  not managed by v2 (finalizer removed);
+  finalizer added (no external call); deletion removes only our finalizer;
+  paused: no external call
 - empty target version: no-op
 - credentials Secret missing (wait) or unreadable (error)
 - `*RetryError` -> `RequeueAfter`, nil error; `*RejectedError` -> `FatalError`

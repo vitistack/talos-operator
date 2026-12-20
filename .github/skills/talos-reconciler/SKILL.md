@@ -25,18 +25,26 @@ rather than a copy here.
    `vititracer.SpanError` registered first, so it runs last and also records
    status apply errors. Logger from `logr.FromContextAsSlogLogger(ctx)`.
 2. Get the `KubernetesCluster`; `NotFound` -> `return ctrl.Result{}, nil`.
-3. Provider is not `talos` -> return.
-4. Not annotated `vitistack.io/managed-by: talos-operator-v2` -> remove our
-   finalizer and return (ADR 0016).
+3. Not annotated `vitistack.io/managed-by: talos-operator-v2` -> remove our
+   finalizer and return (ADR 0016). Checked before the class, so handback
+   works while the class cannot be read.
+4. `servesCluster`: the class named by `spec.className` must exist and name
+   `talos.vitistack.io/cluster` as `clusterProvider.controllerName`; if not,
+   remove our finalizer and return.
 5. Create the status patch with `KubernetesClusterStatusUpdater` and register
    the single deferred `statusPatch.Apply` (see Status).
 6. Deletion timestamp set: our finalizer absent -> return; else
    `handleDeletion`.
 7. `finalizers.Add`: return if it errored or added the finalizer.
-8. Empty `spec.data.osVersion` -> return.
-9. `ensureOSVersion`: read the credentials Secret, then the phases
-   `ensureControlPlaneOSVersion` and `ensureWorkerOSVersion`, then set
-   `TalosUpgrading` False with reason `Completed`.
+8. `spec.paused` -> return; deletion and handback above still run.
+   Empty `spec.osVersion` -> return.
+9. `ensureOSVersion`: read the credentials Secrets, then the phase
+   `ensureControlPlaneOSVersion`, then set `Upgrading` False with reason
+   `Completed`. Workers wait for the NodePool and MachineSet controllers.
+
+The install record is written by `applyInstall`, a direct status apply on the
+control plane's `TalosConfig` under `StatusFieldOwner`, not by the
+`KubernetesCluster` status patch (ADR 0022).
 
 A phase method returns `(done bool, res ctrl.Result, err error)`; the caller
 stops at the first phase that errors or is not done (waiting, or it performed

@@ -182,7 +182,7 @@ log.Error("Could not create Machine", "name", name, "err", err)
 - No dead code, no commented-out code.
 - TODO comments use exactly `// TODO: <what and why>`.
 - Files by theme, not by kind: a declaration lives next to the code that uses
-  it (`errors.go`, `talos.go`, `upgrade_workers.go`), each with its own test
+  it (`errors.go`, `talos.go`, `install_record.go`), each with its own test
   file. A file nearing the length limit holds two themes.
 
 ## Decomposing functions

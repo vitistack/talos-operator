@@ -58,8 +58,9 @@ coupling.
    standard names owned by the `KubernetesCluster` (ADR 0021):
    `<cluster>-kubeconfig`, `<cluster>-ca`, `<cluster>-talos-secrets`
    (secrets bundle and talosconfig). Rendered configs are not stored; they
-   are generated per Talos version (ADR 0018). Until the migration, v2 reads
-   v1's `$SECRET_PREFIX<clusterId>` Secret. Secrets are **never** used as a
+   are generated per Talos version (ADR 0018). v2 reads the talosconfig from
+   `<cluster>-talos-secrets` and the kubeconfig from `<cluster>-kubeconfig`;
+   the migration copies v1's Secret there. Secrets are **never** used as a
    state database for flags, timestamps, health checks, or upgrade bookkeeping.
 5. **Observed state, not sticky flags.** Every phase decides what to do from
    live observations: child `Machine` CRs, `ControlPlaneVirtualSharedIP`, the
@@ -78,7 +79,7 @@ coupling.
    requeue delays) lives in `internal/controller/vitistack`. Adapters only
    execute single-operation mechanics and map errors (`talos-adapters`).
 9. **One operator per provider.** Another OS or Kubernetes distribution gets
-   its own operator, selected by `spec.cluster.provider`, not another adapter
+   its own operator, selected by the class's `clusterProvider.controllerName`, not another adapter
    here. So the control-plane upgrade may use Talos names, but `internal/workload` stays
    provider-neutral: no Talos imports, and the Nodes it cordons are marked
    with `vitistack.io/cordoned-by: <operator name>` so `Uncordon` only undoes
@@ -105,8 +106,8 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 |---|---|---|
 | Machine | The `Machine` CR for one VM or host. Named by us | `machine`, `cpMachines`, `workers` |
 | Node | The Kubernetes Node in the workload cluster, named by the node's hostname. Never assume it equals the Machine name | `NodeInfo.NodeName`, `nodeName` |
-| control plane, worker | A node's role, from the Machine's role label | `controlPlaneRole`, `workerRole` |
-| node pool | A named group of identical workers. v1alpha1: an entry in `spec.topology.workers.nodePools`; v1alpha3: a `NodePool` object per `spec.nodePools[]` entry, which rolls out like a Deployment | `pool`, `NodePoolAnnotation` |
+| control plane, worker | A node's role, from the Machine's `vitistack.io/role` label | `RoleControlPlane`, `RoleWorker` |
+| node pool | A named group of identical workers: a `NodePool` object per `spec.nodePools[]` entry, which rolls out like a Deployment | `pool`, `PoolLabel` |
 | MachineSet | v1alpha3: keeps `replicas` Machines from one template, like a ReplicaSet; written only by the NodePool controller | planned |
 | bootstrap config | v1alpha3: the per-Machine config object the bootstrap provider renders into a data Secret; for Talos a `TalosConfig`, made from a `TalosConfigTemplate` | planned |
 | target version | The OS version the spec asks for | `targetVersion` |
@@ -116,12 +117,10 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 | install | Write a new OS version to a node's disk (Talos `Upgrade` API); it runs only after a reboot | `Upgrade`, "Installed Talos …" |
 | reboot | Boot a node into the installed version | `Reboot` |
 | upgrade | The whole in-place sequence for a control plane: drain, install, reboot, uncordon | `ensureControlPlaneOSVersion` |
-| install record | The Machine, boot ID, and version of an install that hasn't booted yet: `status.upgrade` in v1alpha1, `TalosConfig.status.install` in v1alpha3 (ADR 0022) | `upgStatus` |
+| install record | The boot ID and version of an install that hasn't booted yet, in the Machine's `TalosConfig.status.install` (ADR 0022) | `controlPlaneNode.install`, `applyInstall` |
 | boot ID | Changes on every boot; tells "still going down" from "booted again" | `NodeInfo.BootID` |
 | rollback | A node booted a version other than the one installed | `RejectedError`, `FatalError` |
-| surge Machine | v1alpha1 worker code: a new worker Machine created to replace an outdated one. v1alpha3: a Machine of the new MachineSet | `surge`, `surgeMachine` |
-| old Machine | v1alpha1 worker code: the worker Machine a surge Machine replaces | `old`, `vitistack.io/replaces` |
-| replace | Worker update that needs new Machines: bring up the new one, wait until it is ready, drain and delete the old one. v1alpha3: through a new MachineSet | `replacement`, `ensureWorkerOSVersion` |
+| replace | Worker update that needs new Machines: a new MachineSet is scaled up, and once its Machines are ready the old one is drained and scaled down | planned |
 | in place | Update that keeps the Machines. Always for control planes; for a worker pool only with `strategy.type: InPlace`, which needs `InPlaceUpdates=True` on the class | |
 | drain, cordon, uncordon | Kubernetes Node operations through `WorkloadClient`, respecting PDBs | `Drain`, `Uncordon` |
 | phase | One ordered step of a pass (see Reconcile pipeline) | `ensure<Thing>` methods |
@@ -139,21 +138,23 @@ Naming patterns:
 
 ## Reconcile pipeline
 
-### Today (v1alpha1)
+### Today
 
 Each pass of the `KubernetesCluster` reconciler runs these steps in order and
 stops as soon as a step waits or has performed an external mutation (exact
 shape: `talos-reconciler` skill):
 
-1. **Gate:** fetch the cluster; act only on provider `talos` and clusters
-   annotated `vitistack.io/managed-by: talos-operator-v2`, releasing our
-   finalizer on all others (ADR 0016); set up the deferred status apply;
-   handle deletion; add the finalizer.
-2. **Target:** no `spec.data.osVersion` -> nothing to do.
+1. **Gate:** fetch the cluster; act only on clusters whose
+   `KubernetesClusterClass` names `talos.vitistack.io/cluster` as
+   `clusterProvider.controllerName` and that are annotated
+   `vitistack.io/managed-by: talos-operator-v2`, releasing our finalizer on
+   all others, including clusters whose class is missing (ADR 0016); set up
+   the deferred status apply; handle deletion; add the finalizer; stop while
+   `spec.paused` is set.
+2. **Target:** no `spec.osVersion` -> nothing to do.
 3. **Control planes:** in-place upgrade, one node at a time (see Upgrades).
-4. **Workers:** surge-and-replace, one per cluster at a time, only after
-   every control plane runs the target.
-5. **Done:** `TalosUpgrading=False, reason=Completed`.
+4. **Done:** `Upgrading=False, reason=Completed`. Workers are not upgraded
+   until the NodePool and MachineSet controllers exist.
 
 Cluster bring-up, scale-down, endpoints, and workload label sync are still
 done by v1.
@@ -210,9 +211,13 @@ these steps.
   Until the boot ID changes the node is still going down, even if it reports
   running and ready. A new boot on any other version than the one installed
   means Talos rolled back: `FatalError`, and the node stays cordoned.
-- The install record is `status.upgrade` in v1alpha1. In v1alpha3 it moves to
-  the Machine's `TalosConfig.status.install`, written by the cluster provider
-  (ADR 0022). Only in-place upgrades need it; replaced Machines never get one.
+- The install record is the Machine's `TalosConfig.status.install`, written
+  by the cluster provider under its own field manager (ADR 0022); at most one
+  per cluster, a second one is a `FatalError`. A control plane without a
+  `TalosConfig` blocks the upgrade (`WaitingForTalosConfig`). Only in-place
+  upgrades need the record; replaced Machines never get one. When
+  `spec.osVersion` changes mid-upgrade, the node with a record is installed
+  over before any other node is drained.
 - Drain and uncordon go by `NodeInfo.NodeName`, the hostname Talos registers
   as the Kubernetes Node name, never by the `Machine` name.
 - The installer image is built from the declared image (factory, platform,
@@ -220,15 +225,12 @@ these steps.
   `machine.install.image` (ADR 0019). The current code still swaps the tag of
   the node's image until the declared image field exists.
 
-**Workers.** Surge and replace, one per cluster at a time, only after every
-control plane runs the target. The new node installs the desired version from
-its own machine config; the old node is drained (PDBs are waited on, never
-forced), then deleted.
+**Workers (planned).** Replaced, only after every control plane runs the
+target. The new node installs the desired version from its own machine
+config; the old node is drained (PDBs are waited on, never forced), then
+deleted.
 
-- v1alpha1 code (interim, ADRs 0013, 0016, 0017): the surge Machine is an
-  allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>`
-  (at most 32 bytes) and annotated `vitistack.io/replaces: <old Machine>`.
-- v1alpha3 (ADR 0023): a replace through a new MachineSet, as above. The fixed surge of
+- ADR 0023: a replace through a new MachineSet, as above. The fixed surge of
   one becomes the NodePool strategy: the pool's `strategy` in the cluster
   spec, else the class's `defaults.nodePoolStrategy` (copied at creation),
   else `type: Replace`, `maxSurge: 1`, `maxUnavailable: 1`. Workers are
@@ -239,9 +241,9 @@ forced), then deleted.
 
 ## Ownership & deletion
 
-- Today v2 creates only surge Machines (controller reference to the
-  `KubernetesCluster`) and, on deletion, only releases its finalizer: v1 still
-  tears clusters down.
+- Today v2 creates nothing; it writes only the install record in
+  `TalosConfig.status` and, on deletion, only releases its finalizer: v1
+  still tears clusters down.
 - Planned: the `KubernetesCluster` owns its NodePools, control-plane Machines,
   and endpoint resources; a NodePool owns its MachineSets; a MachineSet its
   Machines; a Machine its bootstrap config. Garbage collection follows the
