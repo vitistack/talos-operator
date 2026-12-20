@@ -71,8 +71,9 @@ uncommitted change is fine.
 
 The ADR records why; other files say what. When adding or superseding an ADR,
 update whatever states the same decision: `docs/ARCHITECTURE.md`,
-`docs/crd-changes.md`, the matching skill under `.github/skills/`, and
-`AGENTS.md`.
+`docs/implementation-plan.md`, the matching skill under `.github/skills/`,
+and `AGENTS.md`. A CRD decision also goes into the v1alpha3 proposal in
+`vitistack/common`.
 
 ## Checklist
 

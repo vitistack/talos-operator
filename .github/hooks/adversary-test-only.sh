@@ -21,8 +21,15 @@ if [[ -z "$paths" ]]; then
 	jq -n '{permissionDecision: "deny", permissionDecisionReason: "The adversary may only edit _test.go files; could not tell which file this edit touches"}'
 	exit 0
 fi
+repo=$(realpath "$(dirname "$0")/../..")
 while IFS= read -r path; do
-	if [[ "$path" != *_test.go ]]; then
+	# Relative paths are taken from the repository root, the agents' cwd.
+	resolved=$(cd "$repo" && realpath -m -- "$path")
+	if [[ "$resolved" != "$repo"/* ]]; then
+		jq -n --arg p "$path" '{permissionDecision: "deny", permissionDecisionReason: ("The adversary may only edit _test.go files in this repository, not " + $p)}'
+		exit 0
+	fi
+	if [[ "$resolved" != *_test.go ]]; then
 		jq -n --arg p "$path" '{permissionDecision: "deny", permissionDecisionReason: ("The adversary may only edit _test.go files, not " + $p)}'
 		exit 0
 	fi

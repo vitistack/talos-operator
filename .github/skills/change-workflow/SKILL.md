@@ -69,13 +69,20 @@ Hand the change to the `adversary` agent:
 - the files touched.
 
 The adversary confirms each finding with a failing test, or labels it an
-opinion. Then for each finding:
+opinion. It may change only `_test.go` files, and the hook can't see what it
+runs through `shell`, so check: run `hack/fingerprint-non-test.sh` before
+handing over and again after. A different hash means it changed something
+else; find out what, undo it, and report it in the hand-back.
+
+Then for each finding:
 
 - **Confirmed:** fix it, keep the test, and run step 3's checks again.
 - **Refuted or opinion:** say so in the hand-back; don't argue it away
   silently.
 
-Run the adversary again only if a fix changed behaviour or design.
+After fixing confirmed findings, hand the fixes (not the whole change) to the
+adversary again. Fixes bring their own bugs. Repeat until a pass confirms
+nothing new.
 
 ## 5. Hand back
 
