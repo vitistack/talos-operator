@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_HOOK_DIR/adversary-test-only.sh\"",
+        "matcher": "edit|create|apply_patch",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

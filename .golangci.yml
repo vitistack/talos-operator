@@ -124,13 +124,6 @@ linters:
         path: internal/controller/vitistack/kubernetescluster_controller\.go
         text: Reconcile`
       - linters: [funlen, gocognit]
-        path: internal/controller/vitistack/upgrade_controlplanes\.go
-        text: ensureControlPlaneOSVersion
-      - linters: [revive]
-        path: internal/controller/vitistack/upgrade_controlplanes\.go
-        text: argument-limit
-        source: ^func \(r \*KubernetesClusterReconciler\) (ensureControlPlaneOSVersion|drainAndUpgradeControlPlane)\(
-      - linters: [funlen, gocognit]
         path: internal/controller/vitistack/upgrade_workers\.go
         text: ensureWorkerOSVersion
       - linters: [gocognit]

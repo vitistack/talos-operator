@@ -66,6 +66,16 @@ this skill turns it and the Go style guides into rules you can check.
   `process`, `do`, `manage`, `data` and `info` in new names.
 - Qualify a name when two of a kind meet in one scope: `cpMachines` beside
   workers, `targetVersion` beside the running `info.OSVersion`.
+- Enums are named for what the value is (`controlPlaneAction`, `NodeState`),
+  never with a generic suffix (`Kind`, `Type`, `Mode`, `Enum`). If you need
+  the suffix, you have not named the concept yet.
+- The constants of one enum share one grammar: all verbs for actions
+  (`rebootInstalled`, `installNext`) or all adjectives or nouns for states
+  (`NodeStateRunning`). Never mix them (`controlPlaneWait` next to
+  `controlPlanesUpgraded`).
+- Read the `switch` aloud: `case rebootInstalled:` should be a sentence.
+  Prefix constants only when they would otherwise clash; exported states keep
+  the type prefix (`NodeStateRunning`), as Go does (`http.StatusOK`).
 
 ## Types and signatures
 
@@ -115,7 +125,8 @@ Rules:
    parts is a few `if` statements with a comment each, not a `cmp.Or` chain
    or a nested closure.
 7. **Name the concepts before editing.** When a limit trips, list the
-   functions or types you will extract (name and one-line doc) first. Never
+   functions, types, and enum constants you will extract (name and one-line
+   doc) first, and check each against Names and the self-review. Never
    silence a limit with `//nolint`, and never add to the baseline in
    `.golangci.yml`; shrink it when you refactor a baselined function.
 
@@ -142,11 +153,11 @@ Right, concepts: observe the nodes, decide the step in a pure function, act.
 
 ```go
 // observeControlPlanes reads every control plane Machine's node from Talos.
-func (r *KubernetesClusterReconciler) observeControlPlanes(ctx context.Context, cluster *v1.KubernetesCluster, talosconfig []byte) ([]observedControlPlane, error)
+func (r *KubernetesClusterReconciler) observeControlPlanes(ctx context.Context, cluster *v1.KubernetesCluster, talosconfig []byte) ([]controlPlaneNode, error)
 
 // nextControlPlaneStep decides what the upgrade does next from the observed
 // nodes, the install record, and the target version. Pure.
-func nextControlPlaneStep(nodes []observedControlPlane, record *v1.KubernetesClusterUpgradeStatus, targetVersion string) controlPlaneStep
+func nextControlPlaneStep(nodes []controlPlaneNode, record *v1.KubernetesClusterUpgradeStatus, targetVersion string) controlPlaneStep
 ```
 
 The phase method then reads: observe, decide, check etcd if the step takes a
@@ -215,3 +226,5 @@ Answer every question; if one fails, redesign first.
 - [ ] Is decision logic a pure function, separate from I/O and mutations?
 - [ ] Any function with more than four parameters, or several flag returns?
 - [ ] Do new names come from the Vocabulary, with no new synonyms?
+- [ ] Is every new enum named for what its value is, and do its constants
+      read as one grammar in a `switch`?

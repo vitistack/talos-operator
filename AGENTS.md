@@ -187,6 +187,10 @@ working on the matching code:
   Go type, interface, package, or constructor, including sketches in chat.
 - `adr`: when and how to record a minimal ADR in `docs/adrs/` once a pivotal
   design decision is settled, and how to supersede one.
+- `change-workflow`: outline, outline review, test-first implementation, and
+  adversarial review for any change to Go logic, with the `outline-reviewer`
+  and `adversary` agents in `.github/agents/`. Load it before changing
+  reconciler or adapter code; it lists the few changes that may skip reviews.
 
 Rules that are easy to miss:
 
@@ -320,6 +324,8 @@ Rules that are easy to miss:
 
 ## Workflow
 
+- Follow the `change-workflow` skill: outline first, have it reviewed, implement
+  test-first, then hand the diff to the `adversary` agent before handing back.
 - Start each change with a failing test; refactor only with tests green.
 - Make the smallest change that solves the task. Do not refactor unrelated code
   or reformat files you are not otherwise touching.
