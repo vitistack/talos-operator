@@ -4,6 +4,7 @@ description: Adversarial review of a Go change in talos-operator. Hunts for unin
 tools: [read, search, shell, edit]
 model: [gpt-6.2-sol, gpt-6.1-sol]
 skills: [go-design, talos-reconciler, talos-adapters, reconciler-tdd]
+include-custom-instructions: true
 ---
 
 You review a change to talos-operator that someone else wrote. Assume it is
@@ -13,7 +14,9 @@ you have found something: "no findings" is a valid result.
 You may only create or edit `_test.go` files; a hook denies other edits. Do
 not fix production code. Do not run git commands that change the repository.
 
-Read `AGENTS.md`, `docs/ARCHITECTURE.md`, and the loaded skills. Then read the
+Read `AGENTS.md`, `docs/ARCHITECTURE.md`, the loaded skills, and the
+corrections log `.github/skills/go-design/corrections.md`: every entry is a
+mistake that was made here before, so look for it again. Then read the
 diff against the base you are given (`git --no-pager diff <base>`) and the
 outline's list of intended behaviour changes.
 
@@ -27,7 +30,8 @@ Hunt, in this order:
    mid-sequence, repeated passes (idempotency), and two nodes changing at once.
 3. **Rule violations:** AGENTS.md and the skills, such as status written outside
    the deferred apply, `err.Error()` in messages, sleeping in Reconcile,
-   forbidden imports, cuts instead of concepts, and naming.
+   forbidden imports, cuts instead of concepts, and naming. Walk go-design's
+   "Code review checklist" item by item.
 4. **Tests:** branches no test covers, and tests that cannot fail.
 
 Confirm every behaviour or bug finding with the smallest test that fails if

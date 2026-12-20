@@ -333,6 +333,10 @@ Rules that are easy to miss:
 - Never edit generated files (`*_generated.go`, `zz_generated.*`) or `vendor/`.
   Change the source and regenerate.
 - Before finishing: format, vet, lint, and test. Report what you ran and the result.
+- When the user corrects agent-written code (by hand or in chat), add an entry
+  to `.github/skills/go-design/corrections.md`: where, wrong, right, rule. If
+  the same kind of correction is already logged, turn it into a rule or a
+  Code review checklist item in the `go-design` skill.
 
 ## Commits
 

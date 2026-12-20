@@ -187,15 +187,18 @@ connectTalos func(ctx context.Context, c *v1alpha1.KubernetesCluster) (talosNode
 ```
 
 Right: the consumer declares only what the upgrade phase calls, in domain
-types, with credentials per call. Talos already validates etcd before a
-control-plane upgrade, so there is no `EtcdHealth` method to duplicate it:
+types, with credentials per call. Each method has a caller today; a method
+such as `ApplyMaintenanceConfig` is added when the worker phase calls it, not
+before:
 
 ```go
 // internal/controller/vitistack
 type TalosUpgrader interface {
 	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
-	ApplyMaintenanceConfig(ctx context.Context, nodeIP string, machineConfig []byte) error
 	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
+	Reboot(ctx context.Context, talosconfig []byte, nodeIP string) error
+	ForfeitEtcdLeadership(ctx context.Context, talosconfig []byte, nodeIP string) error
+	EtcdHealth(ctx context.Context, talosconfig []byte, nodeIP string) (EtcdHealth, error)
 }
 ```
 
@@ -206,6 +209,71 @@ r := &vitistack.KubernetesClusterReconciler{
 	Talos:  talos.NewClient(cfg.Talos),
 }
 ```
+
+## Code review checklist
+
+The Go style guides ([Effective Go](https://go.dev/doc/effective_go),
+[Go Code Review Comments](https://go.dev/wiki/CodeReviewComments), the
+[Google Go Style Guide](https://google.github.io/styleguide/go/)) spelled out
+as checks. Each bad/good pair is a correction a human made in this repository;
+[corrections.md](corrections.md) logs them with commits. Walk the list when
+writing code and when reviewing it.
+
+**Names**
+
+- Length matches scope. Bad: `m := &machines.Items[i]` used through a 60-line
+  loop. Good: `machine`.
+- Say what in the domain's words, not how. Bad: `handleUpgrades`, `surgeName`.
+  Good: `ensureOSVersion`, `newWorkerNodeName`.
+- Qualify when two of a kind meet. Bad: `talosVersion` beside the running
+  `info.OSVersion`. Good: `targetVersion`.
+- Enums name what the value is. Bad: `ControlPlaneStepKind`. Good:
+  `controlPlaneAction`.
+- Tests are renamed with the code they test (`TestEnsureOSVersion...`).
+- Receivers are one or two letters, the same on every method; never `this`
+  or `self`.
+
+**Shape**
+
+- Concepts, not cuts (see Decomposing functions). Bad:
+  `collectControlPlanes` returning seven values into
+  `continueControlPlaneUpgrade`. Good: observe, decide, act.
+- Plain steps over clever expressions. Bad: a `cmp.Or` chain over a closure
+  around `slices.IndexFunc`. Good: an index map and one commented `if` per
+  tie-break.
+- One thing per line. Bad:
+  `if err := r.Create(ctx, surgeMachine(cluster, outdated, name)); err != nil`.
+  Good: build the object into a named local, then `Create` it.
+- Indent the error flow: handle the error and return; the happy path stays
+  left-aligned, with no `else` after `return`.
+- No named results except to document two results of the same type; no naked
+  returns. (The deferred status apply in `Reconcile` is the one exception.)
+- Files by theme, not by kind: a declaration lives next to the code that uses
+  it (`errors.go`, `talos.go`, `upgrade_workers.go`), each with its own test
+  file. A file nearing the length limit holds two themes.
+
+**APIs and dependencies**
+
+- Only real APIs. Check every identifier from another package with `go doc`
+  before using it. Bad: `tracing.Start` from `vitistack/common` (never
+  existed). Good: `vititracer.StartSpan`.
+- Interfaces belong to the consumer (see the worked example). Bad:
+  `ClientFactory` in `internal/talos`. Good: `TalosUpgrader` in the controller
+  package.
+- slog only. Bad: `zap.New(...)`, even in tests. Good:
+  `logr.FromSlogHandler(slog.NewTextHandler(...))`.
+
+**Errors, comments and tests**
+
+- Error strings are lowercase, have no trailing punctuation, and don't start
+  with "failed to"; condition messages are human sentences without
+  `err.Error()`.
+- Doc comments are full sentences that start with the name and say what the
+  code is or does, not how its caller uses it.
+- Declare an empty slice as `var s []T`, unless it is encoded to JSON or the
+  capacity is known (`make([]T, 0, n)`).
+- Test failures say `got X, want Y` with the input when it isn't in the
+  subtest name.
 
 ## Self-review before presenting code or a sketch
 
@@ -228,3 +296,5 @@ Answer every question; if one fails, redesign first.
 - [ ] Do new names come from the Vocabulary, with no new synonyms?
 - [ ] Is every new enum named for what its value is, and do its constants
       read as one grammar in a `switch`?
+- [ ] Does the change pass the Code review checklist, and does it repeat any
+      mistake in [corrections.md](corrections.md)?
