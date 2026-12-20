@@ -1,11 +1,11 @@
 # Talos Operator: Architecture
 
 How `talos-operator` reconciles `KubernetesCluster` resources into running Talos
-Kubernetes clusters, and why it is built this way. The coding rules that follow
-from it are in [AGENTS.md](../AGENTS.md) and the skills under
-[.github/skills](../.github/skills): `talos-reconciler`, `talos-adapters`,
-`reconciler-tdd`, and `go-design`. Key decisions are recorded in
-[adrs/](adrs/README.md).
+Kubernetes clusters, and why it is built this way. This document holds the
+design and the vocabulary; the coding rules that follow from it each have one
+home, listed in [AGENTS.md](../AGENTS.md#where-the-rules-live). Decisions are
+recorded in [adrs/](adrs/README.md); what is built and what is next is in
+[implementation-plan.md](implementation-plan.md).
 
 ## Layout
 
@@ -16,14 +16,13 @@ from it are in [AGENTS.md](../AGENTS.md) and the skills under
         v                                    v
 internal/controller/vitistack         internal/talos      (Talos gRPC + config gen)
   - KubernetesClusterReconciler       internal/workload   (target K8s client-go)
-  - ordered phase pipeline              - Talos machinery SDK, gRPC, mTLS
-  - consumer interfaces:                - version-specific config adapters
-      TalosUpgrader                      - workload K8s node/drain/label ops
-      ConfigBuilder                     - hides wire types & Talos/gRPC quirks
-      WorkloadClient                         |
+  - phases (ensure<Thing>)              - Talos machinery SDK, gRPC, mTLS
+  - consumer interfaces:                - config generation (planned)
+      TalosUpgrader                      - workload K8s node/drain ops
+      WorkloadClient                    - hides wire types & Talos/gRPC quirks
+      ConfigBuilder (planned)                |
   - domain vocabulary:                       |
-      NodeInfo, NodeState,                   |
-      ClusterBundle,                         |
+      NodeInfo, NodeState, EtcdHealth,       |
       RetryError, RejectedError              |
         ^                                    |
         +------------ imports ---------------+
@@ -31,7 +30,9 @@ internal/controller/vitistack         internal/talos      (Talos gRPC + config g
 
 The controller package owns both the interfaces and the domain types they use,
 and never imports `internal/talos` or `internal/workload`. Both adapters
-implement the interfaces and depend inward on the controller package. `cmd/main`
+implement the interfaces and depend inward on the controller package;
+`internal/talos` never imports `client.Client` or `ctrl`, and
+`internal/workload` never imports `ctrl` or `internal/talos`. `cmd/main`
 is the only place that wires them together. `make lint` enforces these import
 rules with depguard (see `.golangci.yml`).
 
@@ -42,11 +43,11 @@ coupling.
 ## Core ideas
 
 1. **Interfaces belong to the consumer.** The controller package declares the
-   small interfaces it actually calls (`TalosUpgrader`, `ConfigBuilder`,
-   `WorkloadClient`). No `siderolabs/talos` or `client-go/kubernetes` types
-   cross the boundary.
+   small interfaces it actually calls (`TalosUpgrader`, `WorkloadClient`), so
+   Talos SDK and client-go types never reach the reconciler and the
+   reconciler is tested with plain fakes (rules: `go-design`).
 2. **The vocabulary is types, not logic.** `NodeInfo`, `NodeState`, and
-   `ClusterBundle` hold only the fields the reconciler reads, in domain terms.
+   `EtcdHealth` hold only the fields the reconciler reads, in domain terms.
 3. **Stateless adapters, per-cluster credentials.** Unlike a central HTTP API,
    Talos has no global endpoint: each cluster has its own mTLS `talosconfig`,
    `kubeconfig`, and node IPs. `main` constructs stateless `*talos.Client` and
@@ -68,39 +69,14 @@ coupling.
    one bounded-timeout RPC and return a domain state (`NodeStateMaintenance`,
    `NodeStateRunning`, `NodeStateUpgrading`) or `*RetryError{RetryAfter}`.
    The reconciler turns that into a `RequeueAfter` and returns immediately.
-7. **One unified upgrade & drift model, built on Talos.** Compare the desired
-   version (first iteration: the cluster's single `spec.data.osVersion`) against
-   observed nodes and change **one node at a time**, requeueing until settled.
-   Control planes are upgraded in place. Since Talos 1.13 the upgrade API only
-   installs, so the reconciler waits until every control plane is ready (etcd
-   included), then drains the node through `WorkloadClient` (PDBs respected),
-   installs, reboots, and uncordons it once it is back. Nodes older than Talos
-   1.13 are rejected; there is no fallback to the legacy upgrade API, whose
-   drain, reboot, and etcd lock would conflict with these steps.
-   The installer image is built from the declared image (factory, platform,
-   schematic) and the target version, never from the node's
-   `machine.install.image` (ADR 0019). The current code still swaps the tag of
-   the node's image until the declared image field exists.
-   The install pass records the node's boot ID in `status.upgrade` and a later
-   pass reboots, so the record is stored before the node goes down. Until the
-   boot ID changes the node is still going down, even if it reports running
-   and ready. A new boot on any other version than the one installed means
-   Talos rolled back: `FatalError`, and the node stays cordoned.
-   The reconciler drains and uncordons by `NodeInfo.NodeName`, the hostname
-   Talos registers as the Kubernetes Node name, never by the `Machine` name.
-   Workers are surged and replaced, one per cluster at a time and only after
-   every control plane runs the target: the new node installs the desired
-   version from its machine config, and the old node is drained through
-   `WorkloadClient` (PDBs are waited on, never forced). The surge `Machine` is
-   an allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>` (at most 32 bytes)
-   and annotated `vitistack.io/replaces: <old Machine>`. v2 acts only on clusters annotated
-   `vitistack.io/managed-by: talos-operator-v2` and releases its finalizer
-   on all others (ADRs 0013-0016). Don't
-   reimplement what Talos already does.
+7. **One node at a time, built on Talos.** Compare the desired version with
+   the observed nodes and change one node per cluster at a time, requeueing
+   until it settles. Use what Talos already does (install, etcd checks,
+   rollback) instead of reimplementing it. See [Upgrades](#upgrades).
 8. **Policy in the reconciler, mechanics in adapters.** Ordering (CP-0 first,
    etcd quorum checks, one-at-a-time scale-down and upgrades, conditions,
    requeue delays) lives in `internal/controller/vitistack`. Adapters only
-   execute single-operation mechanics and map errors.
+   execute single-operation mechanics and map errors (`talos-adapters`).
 9. **One operator per provider.** Another OS or Kubernetes distribution gets
    its own operator, selected by `spec.cluster.provider`, not another adapter
    here. So the control-plane upgrade may use Talos names, but `internal/workload` stays
@@ -130,7 +106,9 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 | Machine | The `Machine` CR for one VM or host. Named by us | `machine`, `cpMachines`, `workers` |
 | Node | The Kubernetes Node in the workload cluster, named by the node's hostname. Never assume it equals the Machine name | `NodeInfo.NodeName`, `nodeName` |
 | control plane, worker | A node's role, from the Machine's role label | `controlPlaneRole`, `workerRole` |
-| node pool | A named group of workers in `spec.topology.workers.nodePools` | `pool`, `NodePoolAnnotation` |
+| node pool | A named group of identical workers. v1alpha1: an entry in `spec.topology.workers.nodePools`; v1alpha3: a `NodePool` object per `spec.nodePools[]` entry, which rolls out like a Deployment | `pool`, `NodePoolAnnotation` |
+| MachineSet | v1alpha3: keeps `replicas` Machines from one template, like a ReplicaSet; written only by the NodePool controller | planned |
+| bootstrap config | v1alpha3: the per-Machine config object the bootstrap provider renders into a data Secret; for Talos a `TalosConfig`, made from a `TalosConfigTemplate` | planned |
 | target version | The OS version the spec asks for | `targetVersion` |
 | running version | The OS version a node runs now | `NodeInfo.OSVersion` |
 | OS version | Generic word for both above. Say `Talos` only inside `internal/talos` or for a Talos mechanism | `OSVersion`, never `TalosVersion` outside `internal/talos` |
@@ -141,11 +119,12 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 | install record | `status.upgrade`: the Machine, boot ID, and version of an install that hasn't booted yet | `upgStatus` |
 | boot ID | Changes on every boot; tells "still going down" from "booted again" | `NodeInfo.BootID` |
 | rollback | A node booted a version other than the one installed | `RejectedError`, `FatalError` |
-| surge Machine | A new worker Machine created to replace an outdated one | `surge`, `surgeMachine` |
-| old Machine | The worker Machine a surge Machine replaces | `old`, `vitistack.io/replaces` |
-| replace | Worker update: create the surge Machine, wait until it is ready, drain and delete the old one | `replacement`, `ensureWorkerOSVersion` |
+| surge Machine | v1alpha1 worker code: a new worker Machine created to replace an outdated one. v1alpha3: a Machine of the new MachineSet | `surge`, `surgeMachine` |
+| old Machine | v1alpha1 worker code: the worker Machine a surge Machine replaces | `old`, `vitistack.io/replaces` |
+| replace | Worker update that needs new Machines: bring up the new one, wait until it is ready, drain and delete the old one. v1alpha3: through a new MachineSet | `replacement`, `ensureWorkerOSVersion` |
+| in place | v1alpha3 worker update that keeps the Machines: the bootstrap provider applies the new config. Talos reports `InPlaceUpdates=False`, so Talos workers are replaced | |
 | drain, cordon, uncordon | Kubernetes Node operations through `WorkloadClient`, respecting PDBs | `Drain`, `Uncordon` |
-| phase | One ordered step of the Reconcile pipeline below | `ensure<Thing>` methods |
+| phase | One ordered step of a pass (see Reconcile pipeline) | `ensure<Thing>` methods |
 | pass | One call of `Reconcile`; does at most one external mutation | |
 
 Naming patterns:
@@ -160,69 +139,112 @@ Naming patterns:
 
 ## Reconcile pipeline
 
-Each `Reconcile` pass runs these phases in order and stops as soon as a phase
-needs to wait or has performed a state-mutating external action:
+### Today (v1alpha1)
 
-1. **Gate & validate** — fetch `KubernetesCluster`, check provider (`talos`),
-   set up deferred `statusapply.Patch`, handle deletion/finalizer, skip if
-   `FatalError` at current generation, validate spec (odd CP count, >=1 nodepool).
-2. **Prerequisites & endpoint** — ensure `NetworkNamespace` is Ready; reconcile
-   control-plane endpoint (`ControlPlaneVirtualSharedIP` / `talosvip` / `custom`).
-3. **Scale-down (before Machine changes)** — if excess Machines exist, remove
-   one node at a time cleanly: etcd member remove (if CP) -> cordon/drain ->
-   delete K8s Node -> delete `Machine` CR.
-4. **Machines** — reconcile desired `Machine` CRs (owned by `KubernetesCluster`)
-   and surface machine provisioning health.
-5. **Credentials & Talos bootstrap** — ensure credential `Secret` exists;
-   apply config to CP-0 (maintenance mode) -> bootstrap etcd (idempotent) ->
-   retrieve `kubeconfig` -> apply config to remaining CPs and workers.
-6. **Workload sync** — sync K8s Node labels, taints, and annotations; clean up
-   orphaned nodes.
-7. **Rolling upgrades** — if the desired Talos version differs from observed
-   nodes: control planes first, in place (all CPs Running and Ready and etcd
-   healthy as every CP sees it, then `Upgrade` the next one); then workers, surge-and-replace, one step per pass (new `Machine` ->
-   IP, NetworkConfiguration, and maintenance mode -> apply config -> new node
-   on target and Ready -> drain old node -> delete old K8s Node -> delete old
-   `Machine`).
-8. **Steady state** — all phases converged: mark `Ready`, apply deterministic
-   status (no-op if unchanged), and return with a long drift-check interval
-   (e.g. 5m).
+Each pass of the `KubernetesCluster` reconciler runs these steps in order and
+stops as soon as a step waits or has performed an external mutation (exact
+shape: `talos-reconciler` skill):
 
-## Talos / gRPC error mapping
+1. **Gate:** fetch the cluster; act only on provider `talos` and clusters
+   annotated `vitistack.io/managed-by: talos-operator-v2`, releasing our
+   finalizer on all others (ADR 0016); set up the deferred status apply;
+   handle deletion; add the finalizer.
+2. **Target:** no `spec.data.osVersion` -> nothing to do.
+3. **Control planes:** in-place upgrade, one node at a time (see Upgrades).
+4. **Workers:** surge-and-replace, one per cluster at a time, only after
+   every control plane runs the target.
+5. **Done:** `TalosUpgrading=False, reason=Completed`.
 
-| Talos / gRPC outcome | Adapter returns |
-|---|---|
-| Maintenance probe: insecure `Version` succeeds | `NodeStateMaintenance`, `nil` |
-| `MachineStatus` stage booting / running / upgrading / rebooting | matching `NodeState`, `nil` |
-| `Bootstrap`: already bootstrapped | `nil` (idempotent success) |
-| `Unavailable`, `DeadlineExceeded`, `EOF`, connection refused | `*RetryError{RetryAfter: ...}` |
-| `InvalidArgument`, `FailedPrecondition`, incompatible version | `*RejectedError{Message: ...}` |
-| `Upgrade`: install stream ends with exit code 0 | `nil`; the caller reboots next |
-| `Upgrade`: install stream ends with a non-zero exit code | wrapped `error` (controller backs off) |
-| `Upgrade`: node runs Talos older than 1.13 | `*RejectedError{Message: ...}` |
-| `Node`: `/proc/sys/kernel/random/boot_id` via `Read` | `NodeInfo.BootID` |
-| Anything else | wrapped `error` (controller backs off) |
+Cluster bring-up, scale-down, endpoints, and workload label sync are still
+done by v1.
 
-- Every RPC uses a caller `ctx` bounded by the adapter's configured timeout.
-- Only safe, human-readable messages go into `RejectedError.Message`; raw gRPC
-  or Talos error details stay in `Err` for logs.
+### Planned (v1alpha3)
+
+Following the accepted [v1alpha3 proposal](https://github.com/vitistack/common/tree/main/docs/proposal-v1alpha3)
+(with the NodePool amendment), the work splits over controllers that talk
+only through conditions:
+
+```text
+KubernetesCluster --(cluster provider: this reconciler)--> control-plane Machines + TalosConfigs
+       |                                                     ControlPlaneUpgraded, WorkersReady, Ready ...
+       +--(NodePool controller)--> NodePool per spec.nodePools[] --> MachineSet per template
+                                                                       |
+                         (MachineSet controller) TalosConfig + Machine per replica
+```
+
+- **Cluster provider (this reconciler):** validate (`Accepted`), endpoint
+  (`EndpointReady`), control-plane Machines, bootstrap once
+  (`ControlPlaneInitialized`), kubeconfig, health (`ControlPlaneReady`), and
+  in-place control-plane upgrades (`ControlPlaneUpgraded`, `Upgrading`). Its
+  finalizer on each Machine drains the node and removes it from the control
+  plane before the Machine goes.
+- **NodePool controller:** one NodePool per pool; hashes the template; rolls
+  out by replace (new MachineSet, scale up, wait for `Ready`, scale the old one
+  down) within `strategy.maxSurge`/`maxUnavailable`; takes a new Kubernetes
+  version only after `ControlPlaneUpgraded=True`; writes `WorkersReady`.
+- **MachineSet controller:** creates a bootstrap config (from the class's
+  worker template), then the Machine; on scale-down deletes not-`Ready`
+  Machines first, then the oldest.
+- `spec.paused` stops every controller from changing the cluster or its
+  children.
+
+The NodePool and MachineSet controllers are generic: we build them in this
+repository, free of Talos (principle 9), so they can move to `common`.
+
+## Upgrades
+
+Control planes are upgraded in place, workers are replaced; both one node per
+cluster at a time.
+
+**Control planes.** Since Talos 1.13 the upgrade API only installs, so the
+reconciler waits until every control plane is running and ready and etcd is
+healthy as every control plane sees it, then drains the node through
+`WorkloadClient` (PDBs respected), installs, reboots, and uncordons it once it
+is back. Nodes older than Talos 1.13 are rejected; there is no fallback to the
+legacy upgrade API, whose drain, reboot, and etcd lock would conflict with
+these steps.
+
+- The install pass records the node's boot ID in the install record and a
+  later pass reboots, so the record is stored before the node goes down.
+  Until the boot ID changes the node is still going down, even if it reports
+  running and ready. A new boot on any other version than the one installed
+  means Talos rolled back: `FatalError`, and the node stays cordoned.
+- The install record is `status.upgrade` in v1alpha1; where it lives in
+  v1alpha3 (`TalosConfig.status` is the assumption) is open.
+- Drain and uncordon go by `NodeInfo.NodeName`, the hostname Talos registers
+  as the Kubernetes Node name, never by the `Machine` name.
+- The installer image is built from the declared image (factory, platform,
+  schematic) and the target version, never from the node's
+  `machine.install.image` (ADR 0019). The current code still swaps the tag of
+  the node's image until the declared image field exists.
+
+**Workers.** Surge and replace, one per cluster at a time, only after every
+control plane runs the target. The new node installs the desired version from
+its own machine config; the old node is drained (PDBs are waited on, never
+forced), then deleted.
+
+- v1alpha1 code (interim, ADRs 0013, 0016, 0017): the surge Machine is an
+  allowlisted clone of the old one, named `<clusterId>-<nodePool>-<4 hex>`
+  (at most 32 bytes) and annotated `vitistack.io/replaces: <old Machine>`.
+- v1alpha3: a replace through a new MachineSet, as above. The fixed surge of
+  one becomes the NodePool strategy (`maxSurge: 1`, `maxUnavailable: 0`).
 
 ## Ownership & deletion
 
-- `KubernetesCluster` owns child `Machine` and `ControlPlaneVirtualSharedIP`
-  CRs via owner references and watches them with predicates that drop
-  heartbeat-only status updates.
-- On deletion, the finalizer ensures owned resources are cleaned up before
-  removing the finalizer. The cluster Secrets carry an owner reference to the
-  `KubernetesCluster`, so garbage collection removes them (ADR 0021). Deleting
-  an already-gone resource is success.
+- Today v2 creates only surge Machines (controller reference to the
+  `KubernetesCluster`) and, on deletion, only releases its finalizer: v1 still
+  tears clusters down.
+- Planned: the `KubernetesCluster` owns its NodePools, control-plane Machines,
+  and endpoint resources; a NodePool owns its MachineSets; a MachineSet its
+  Machines; a Machine its bootstrap config. Garbage collection follows the
+  owner references, and the Machine finalizer drains first. The cluster
+  Secrets carry an owner reference to the `KubernetesCluster` (ADR 0021).
 
 ## Benefits
 
 - **Replaceable:** Talos SDK upgrades or version-specific config changes stay
   isolated in `internal/talos`.
 - **Testable:** Reconciler unit tests use hand-written fakes returning domain
-  values; Talos config/error translation and workload K8s operations are tested
-  directly in their respective packages.
+  values; Talos and workload operations are tested in their own packages.
 - **Small surface:** Reconcilers cannot depend on Talos wire types or gRPC
   quirks, and interfaces cannot grow past what the reconciler calls.

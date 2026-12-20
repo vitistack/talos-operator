@@ -1,93 +1,52 @@
 ---
 name: talos-reconciler
-description: Pattern for writing or refactoring vitistack controller-runtime reconcilers in talos-operator that orchestrate multi-phase KubernetesCluster lifecycle (Machines, endpoints, Talos bootstrap, workload sync, rolling upgrades). Use when creating, modifying, or reviewing Reconcile, status, conditions, finalizers, or requeue logic.
+description: The single home of the reconciler rules in talos-operator - pass shape, error handling, return values, status and conditions, finalizers, and wiring for the KubernetesCluster reconciler and its phases (control-plane and worker upgrades today; NodePool and MachineSet controllers planned). Use when creating, modifying, or reviewing Reconcile, a phase, status, conditions, finalizers, or requeue logic.
 ---
 
 # Talos reconciler pattern
 
-Follow `docs/ARCHITECTURE.md` and work test-first with the `reconciler-tdd`
-skill alongside this one.
+Go code rules are in `go-design`, testing rules in `reconciler-tdd`; follow
+both alongside this skill. The reference implementation is `Reconcile` in
+`internal/controller/vitistack/kubernetescluster_controller.go`: read it
+rather than a copy here.
 
-## Shape of a pass
+## Every pass
 
-`Reconcile` is idempotent, level-based, and non-blocking: decide from the
-observed state of the cluster, child CRs, Talos nodes, and workload K8s nodes,
-never from "what changed" or sticky flags in a Secret. Every pass runs these
-steps in order:
+- Idempotent, level-based, non-blocking: decide from the observed state of
+  the cluster, child CRs, Talos nodes, and workload nodes, never from "what
+  changed" or flags stored in a Secret.
+- Never sleep or poll inside `Reconcile`. Perform at most one state-mutating
+  external action per pass, then return `ctrl.Result{RequeueAfter: d}, nil`.
+- Every external call receives `ctx`.
 
-1. Start a span with `tracing.Start` (`vitistack/common/pkg/operator/tracing`) and get the logger
-   via `logr.FromContextAsSlogLogger(ctx)`.
-2. Fetch `KubernetesCluster` with `operator.GetObject`; `NotFound` ->
-   `return ctrl.Result{}, nil`.
-3. Provider check: not `talos` -> `return ctrl.Result{}, nil`. Also filter
-   with a provider predicate from `vitistack/common` in `SetupWithManager`.
-4. Create the status patch with
-   `ac.KubernetesClusterStatusUpdater(&cluster, string(StatusFieldOwner))` and
-   register a single deferred `statusPatch.Apply` (see Status).
-5. Deletion timestamp set: if our finalizer is absent -> return; else run
+## Shape of a pass (today)
+
+1. `tracing.Start` (`vitistack/common/pkg/operator/tracing`) and a deferred
+   `vititracer.SpanError` registered first, so it runs last and also records
+   status apply errors. Logger from `logr.FromContextAsSlogLogger(ctx)`.
+2. Get the `KubernetesCluster`; `NotFound` -> `return ctrl.Result{}, nil`.
+3. Provider is not `talos` -> return.
+4. Not annotated `vitistack.io/managed-by: talos-operator-v2` -> remove our
+   finalizer and return (ADR 0016).
+5. Create the status patch with `KubernetesClusterStatusUpdater` and register
+   the single deferred `statusPatch.Apply` (see Status).
+6. Deletion timestamp set: our finalizer absent -> return; else
    `handleDeletion`.
-6. `finalizers.Add`: return if it errored or added the finalizer.
-7. `FatalError` condition at `ObservedGeneration >= Generation` -> return, do
-   nothing until the spec changes.
-8. Run the ordered phase pipeline (`reconcileEndpoint` -> `reconcileScaleDown`
-   -> `reconcileMachines` -> `reconcileTalos` -> `reconcileWorkload` ->
-   `reconcileUpgrades`). Each phase returns `(done bool, res ctrl.Result, err error)`.
-   Stop on the first phase that errors or returns `done == false` (waiting or
-   performed an external mutation).
+7. `finalizers.Add`: return if it errored or added the finalizer.
+8. Empty `spec.data.osVersion` -> return.
+9. `ensureOSVersion`: read the credentials Secret, then the phases
+   `ensureControlPlaneOSVersion` and `ensureWorkerOSVersion`, then set
+   `TalosUpgrading` False with reason `Completed`.
 
-Keep `Reconcile` short; each phase is a named method. Never sleep or poll
-inside `Reconcile`. Every external call receives `ctx`.
+A phase method returns `(done bool, res ctrl.Result, err error)`; the caller
+stops at the first phase that errors or is not done (waiting, or it performed
+an external mutation). A phase reads like a table of contents: observe,
+decide, act (see go-design, Decomposing functions).
 
-```go
-func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res ctrl.Result, err error) {
-	ctx, span := tracing.Start(ctx, "KubernetesClusterReconciler", req)
-	// Registered first so it runs last and also records status apply errors.
-	defer func() {
-		_ = vititracer.SpanError(span, err)
-		span.End()
-	}()
-
-	var cluster v1.KubernetesCluster
-	if err := operator.GetObject(ctx, r, req, &cluster); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
-	}
-	if cluster.Spec.Cluster.Provider != v1.KubernetesProviderTypeTalos {
-		return ctrl.Result{}, nil
-	}
-
-	statusPatch, err := ac.KubernetesClusterStatusUpdater(&cluster, string(StatusFieldOwner))
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	defer func() {
-		if uerr := statusPatch.Apply(ctx, r.Client, StatusFieldOwner, client.ForceOwnership); client.IgnoreNotFound(uerr) != nil {
-			if apierrors.IsConflict(uerr) {
-				res, err = ctrl.Result{RequeueAfter: requeueStatusConflict}, nil
-				return
-			}
-			err = errors.Join(err, uerr)
-		}
-	}()
-
-	if !cluster.GetDeletionTimestamp().IsZero() {
-		if !finalizers.Contains(&cluster, finalizerName) {
-			return ctrl.Result{}, nil
-		}
-		return r.handleDeletion(ctx, &cluster, statusPatch)
-	}
-	if added, err := finalizers.Add(ctx, r, &cluster, finalizerName); err != nil || added {
-		return ctrl.Result{}, err
-	}
-	if c, ok := statusPatch.GetCondition(conditionReady); ok &&
-		c.Status == metav1.ConditionFalse &&
-		c.Reason == reasonFatalError &&
-		c.ObservedGeneration >= cluster.GetGeneration() {
-		return ctrl.Result{}, nil
-	}
-
-	return r.sync(ctx, &cluster, statusPatch)
-}
-```
+Not built yet (tracked in `docs/implementation-plan.md`; don't write code that
+assumes them): skipping a pass while `FatalError` is set at the current
+generation, provider predicates and `Owns` watches, deletion cleanup of what
+v2 created, and the v1alpha3 phases and controllers.
 
 ## Error handling: once per phase
 
@@ -136,9 +95,8 @@ inside `internal/talos` or `internal/workload`.
   from `*RetryError.RetryAfter` or a named constant. No magic durations.
 - `ctrl.Result{}, reconcile.TerminalError(err)`: retrying cannot help;
   `FatalError` condition is already set.
-- `ctrl.Result{RequeueAfter: requeueSteadyState}, nil`: converged and `Ready`;
-  use a long drift-check interval (e.g. 5m) and rely on watches/predicates for
-  immediate reactions.
+- `ctrl.Result{}, nil`: converged. Nothing polls at rest; watches and the
+  manager's `SyncPeriod` bring the next pass.
 
 ## Status and conditions
 
@@ -151,26 +109,28 @@ inside `internal/talos` or `internal/workload`.
   unchanged status is a no-op (no watch event).
 - Messages are for humans: fixed text or `RejectedError.Message`. Never
   `err.Error()`, secrets, or raw API responses.
-- Secrets are credentials-only; never persist operational flags, timestamps, or
-  upgrade state in the Secret.
+- Secrets hold credentials only (`talosconfig`, `kubeconfig`, secrets
+  bundle). Never store operational flags, timestamps, health results, or
+  upgrade state in a Secret; derive state from observed cluster and node
+  state and typed `.status`.
 
 ## Deletion and finalizers
 
 - Add the finalizer before any external write or child resource creation.
-- On deletion, clean up owned `ControlPlaneVirtualSharedIP`, VIP
-  `NetworkConfiguration`, credential `Secret`, and child `Machine` CRs; once
-  all are gone, remove the finalizer.
+- On deletion, delete what this reconciler created and owns, then remove the
+  finalizer. Today `handleDeletion` only removes the finalizer, because v1
+  still owns cluster teardown.
 - Deleting something already gone is success. An unavailable API never blocks
   forever: requeue and surface it in a condition.
 
 ## Wiring
 
-- Reconciler struct holds `client.Client`, `Scheme`, consumer interfaces
-  (`TalosUpgrader`, `ConfigBuilder`, `WorkloadClient`), and immutable `Config`.
-- `SetupWithManager` configures `For(&KubernetesCluster{})` with the provider
-  predicate from `vitistack/common`, `Owns(&Machine{})` and
-  `Owns(&ControlPlaneVirtualSharedIP{})` with predicates that drop
-  heartbeat-only status updates, `Named(...)`, `MaxConcurrentReconciles`, and
-  `workqueue.NewTypedItemExponentialFailureRateLimiter`.
+- The reconciler struct holds `client.Client`, `Scheme`, the consumer
+  interfaces (`TalosUpgrader`, `WorkloadClient`), injected inputs (`Rand`),
+  and immutable `Config`. It is built as a struct literal in `cmd/main.go`.
+- `SetupWithManager` configures `For(&KubernetesCluster{})` and `Named(...)`.
+  Add `Owns`, predicates, and rate-limiter settings when a phase needs the
+  watch, not before.
 - Nothing mutates the reconciler after setup; reconciles run concurrently.
-- RBAC comes from `+kubebuilder:rbac` markers, then `make manifests`.
+- RBAC comes from `+kubebuilder:rbac` markers on the reconciler, then
+  `make manifests`. Grant only the verbs a phase uses today.

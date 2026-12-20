@@ -26,6 +26,9 @@ correction. Check:
   no hidden inputs, no state that should be passed per call.
 - **Tests:** a case per new behaviour or branch; refactors name the existing
   tests that guard them.
+- **Safety:** every delete, drain, cordon, reboot, upgrade, or Machine create
+  is listed with the gate in front of it, and no invariant in AGENTS.md
+  "Safety" is weakened. A missing or weaker gate is the top finding.
 - **Behaviour:** anything the outline would change that it does not list as
   intended, such as the order of checks, waits, errors, or calls.
 - **Simpler:** a version with fewer types or less indirection.

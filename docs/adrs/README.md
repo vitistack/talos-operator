@@ -17,17 +17,17 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0002](0002-talos-lifecycle-upgrade-api.md) | Talos LifecycleService upgrade; operator drains and reboots |
 | [0003](0003-package-boundaries.md) | Consumer-owned interfaces; one operator per provider |
 | [0004](0004-error-handling-once-per-phase.md) | Errors handled once per phase |
-| [0005](0005-installer-image-schematic.md) | Version upgrades keep each node's schematic |
+| [0005](0005-installer-image-schematic.md) | Version upgrades keep each node's schematic (superseded by 0019) |
 | [0006](0006-node-identity-and-cordon.md) | Drain by Talos hostname; own cordon marker |
 | [0007](0007-state-in-status-not-secrets.md) | Secrets hold credentials only |
 | [0008](0008-forfeit-etcd-leadership.md) | Forfeit etcd leadership; name-order targets |
 | [0009](0009-boot-id-after-reboot.md) | Boot ID in status tells a rebooted node from one going down |
 | [0010](0010-etcd-health-gate.md) | Gate control plane steps on etcd as every node sees it |
 | [0011](0011-non-blocking-drain.md) | Drain control planes too, one eviction request per pod per pass |
-| [0012](0012-v2-owns-worker-machines.md) | v2 owns worker Machines on annotated clusters |
+| [0012](0012-v2-owns-worker-machines.md) | v2 owns worker Machines on annotated clusters (superseded by 0016) |
 | [0013](0013-worker-surge-machine.md) | Surge Machine is a sanitized clone, paired by annotation |
-| [0014](0014-worker-replace-flow.md) | Replace one worker at a time, after the control planes |
-| [0015](0015-worker-node-config.md) | New workers get v1's per-node config, endpoint from worker.yaml |
+| [0014](0014-worker-replace-flow.md) | Replace one worker at a time, after the control planes (superseded by 0017) |
+| [0015](0015-worker-node-config.md) | New workers get v1's per-node config, endpoint from worker.yaml (superseded by 0018) |
 | [0016](0016-v2-acts-only-on-annotated-clusters.md) | v2 acts only on annotated clusters; others lose its finalizer |
 | [0017](0017-worker-replacement-never-below-n.md) | Never fewer workers than before; a deleting old worker ends its replacement |
 | [0018](0018-worker-links-by-alias.md) | New workers select links by alias, not kernel name |

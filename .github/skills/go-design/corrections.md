@@ -2,8 +2,8 @@
 
 Mistakes in agent-written code that a human had to correct, newest first.
 Reviewers read this to look for the same mistake again. When the same kind of
-correction shows up twice, turn it into a rule or a checklist item in
-[SKILL.md](SKILL.md) and point the entry at it.
+correction shows up twice, turn it into a rule, with a *(corrected)* bad/good
+pair, in [SKILL.md](SKILL.md) and point the entry at it.
 
 Each entry: date, where (commit or file), what was wrong, what it became, and
 the rule it falls under.
@@ -28,13 +28,14 @@ the rule it falls under.
   functions).
 - Rule: go-design Decomposing functions.
 
-## 2026-12-17 Invented API
+## 2026-12-17 Hand-rolled instead of the common helper
 
-- Where: talos-reconciler skill and docs.
-- Wrong: `tracing.Start(ctx, ...)` from `vitistack/common`, which never
-  existed.
-- Right: `vititracer.StartSpan`, checked with `go doc` first.
-- Rule: checklist "Only real APIs".
+- Where: 95f5c2b, `Reconcile`.
+- Wrong: `vititracer.StartSpan` with namespace and name attributes added by
+  hand.
+- Right: `tracing.Start(ctx, name, req)` from
+  `vitistack/common/pkg/operator/tracing`, plus `vititracer.SpanError`.
+- Rule: go-design Construction and dependencies ("Use what common provides").
 
 ## 2026-12-15 Names say how, not what
 
@@ -74,7 +75,7 @@ the rule it falls under.
 - Where: f981e2d.
 - Wrong: `if err := r.Create(ctx, surgeMachine(kubernetesCluster, outdated, name)); err != nil`.
 - Right: build the object into a named local first, then `Create` it.
-- Rule: checklist "One thing per line".
+- Rule: go-design Decomposing functions rule 6 (one thing per line).
 
 ## 2026-12-11 Files by kind, not by theme
 
@@ -84,13 +85,13 @@ the rule it falls under.
 - Right: `errors.go`, `talos.go`, `workload.go`, `upgrade_controlplanes.go`,
   `upgrade_workers.go`, each with its own test file; declarations live next to
   the code that uses them.
-- Rule: checklist "Files by theme".
+- Rule: go-design Comments and files (files by theme).
 
 ## Undated (early v2) zap in tests
 
 - Wrong: `zap.New(...)` for the envtest logger.
 - Right: `logr.FromSlogHandler(slog.NewTextHandler(GinkgoWriter, ...))`.
-- Rule: AGENTS.md Logging (slog only).
+- Rule: go-design Logging (slog only).
 
 ## Undated (early v2) Provider-owned interface and factory
 

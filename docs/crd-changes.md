@@ -1,5 +1,11 @@
 # CRD changes for talos-operator v2
 
+> **Superseded** by the accepted
+> [v1alpha3 proposal](https://github.com/vitistack/common/tree/main/docs/proposal-v1alpha3)
+> (with its NodePool amendment): v2 moves to v1alpha3 instead of extending
+> v1alpha1. Kept for the reasoning behind the v1alpha1 fields the current code
+> still uses (`spec.data.osVersion`, `status.upgrade`).
+
 Proposals for `vitistack/common`. All additive, in place in `v1alpha1`.
 v2 runs alongside v1 until v1 is retired.
 

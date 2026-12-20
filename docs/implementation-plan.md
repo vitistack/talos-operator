@@ -1,10 +1,14 @@
 # Implementation plan: v2 Talos upgrades
 
 Iteration 1 upgrades the Talos version of existing clusters: control planes in
-place, workers by a MachineSet controller in talos-operator that replaces
-Machines (`InPlaceUpdates=False`, `maxSurge: 1`, `maxUnavailable: 0`). The
-accepted [v1alpha3 proposal](https://github.com/vitistack/common/tree/main/docs/proposal-v1alpha3)
-in `vitistack/common` wins on conflicts. Design decisions are in [adrs/](adrs/).
+place, workers replaced through the NodePool and MachineSet controllers, which
+we build in talos-operator (`InPlaceUpdates=False`, `maxSurge: 1`,
+`maxUnavailable: 0`). The accepted
+[v1alpha3 proposal](https://github.com/vitistack/common/tree/main/docs/proposal-v1alpha3)
+in `vitistack/common`, with its NodePool amendment (branch
+`amend-proposal-with-nodepool`), wins on conflicts. Design decisions are in
+[adrs/](adrs/); the target design is in
+[ARCHITECTURE.md](ARCHITECTURE.md#planned-v1alpha3).
 
 ## Foundations
 
@@ -26,7 +30,6 @@ in `vitistack/common` wins on conflicts. Design decisions are in [adrs/](adrs/).
 - [x] Wire both adapters into `cmd/main.go`.
 - [ ] Add a `ConfigBuilder` to `internal/talos` that renders a `TalosConfig` into its `<machine>-bootstrap` Secret for the target version from the secrets bundle, with a `net0` link alias selected by MAC and the per-node values (ADR 0018).
 - [ ] Build the installer image from the declared image and the target version instead of the node's install image (ADR 0019).
-- [ ] Add `DeleteNode` to the workload adapter for worker teardown.
 
 ## Control-plane upgrade
 
@@ -40,30 +43,66 @@ in `vitistack/common` wins on conflicts. Design decisions are in [adrs/](adrs/).
 - [x] Verify a full control-plane upgrade live on the rig.
 - [x] Add an envtest spec for the rolling upgrade, including `status.upgrade` field ownership.
 - [ ] Rename the condition `TalosUpgrading` to `Upgrading`.
-- [ ] Set `ControlPlaneUpgraded` once every control plane runs the target and `status.upgrade` is empty; MachineSets gate on it.
+- [ ] Set `ControlPlaneUpgraded` once every control plane runs the target and no install is recorded; NodePools gate on it.
+- [ ] Decide where the install record (boot ID) lives in v1alpha3; the proposal doesn't say. Assumed: the control plane's `TalosConfig.status`.
+- [ ] Move the install record there and drop `status.upgrade`.
 - [ ] Honour `spec.paused`.
 
-## Workers: MachineSet controller
+## Workers: NodePool and MachineSet controllers
 
-The MachineSet controller lives in talos-operator and stays OS-neutral so it
-can move to `vitistack/common` later. The worker code in the cluster
-reconciler is frozen; the items marked "rework" move into it.
+A NodePool works like a Deployment, a MachineSet like a ReplicaSet (proposal
+§7). Both controllers live in talos-operator and stay OS-neutral
+(ARCHITECTURE principle 9) so they can move to `vitistack/common` later; they
+reconcile only objects labelled `vitistack.io/cluster-provider` with our
+provider. The v1alpha1 worker code in the cluster reconciler is frozen; the
+items marked "rework" move into the new controllers.
+
+Done in v1alpha1:
 
 - [x] Act only on clusters annotated `vitistack.io/managed-by: talos-operator-v2` and release the finalizer on all others (ADR 0016).
-- [x] Find the oldest outdated worker after all control planes have converged (ADR 0017). Rework: a Machine is outdated when its template-hash label differs from its MachineSet's.
-- [x] Create one surge Machine cloned from an allowlist with a `replaces` annotation (ADR 0013). Rework: build the Machine and its `TalosConfig` from the MachineSet template; the selector and hash replace `replaces`.
+- [x] Find the oldest outdated worker after all control planes have converged (ADR 0017). Rework: a Machine is outdated when its MachineSet is not the NodePool's current one.
+- [x] Create one surge Machine cloned from an allowlist with a `replaces` annotation (ADR 0013). Rework: the MachineSet controller builds the Machine and its `TalosConfig` from the MachineSet template; owner references replace `replaces`.
 - [x] Wait on an in-flight replacement and report a failed or deleting surge in the condition.
-- [ ] Add the v1alpha3 `KubernetesCluster`, `MachineSet` and `Machine` types to `vitistack/common` (branch `implement-v1alpha3`).
-- [ ] Create one MachineSet per `spec.nodePools[]` from the cluster reconciler, owned by the cluster.
-- [ ] Reconcile MachineSets: create Machines and their bootstrap config, roll by template hash within `maxSurge`/`maxUnavailable`, wait for `ControlPlaneUpgraded`, and report `Progressing`/`Ready` and the cluster's `WorkersReady`.
-- [ ] Define `TalosConfig` and `TalosConfigTemplate` in talos-operator (`kubebuilder create api --group talos`) with the bootstrap contract status (`dataSecretName`, `image`, `Accepted`, `BootstrapReady`, `Applied`).
+
+Types (in `vitistack/common`, branch `implement-v1alpha3`):
+
+- [x] v1alpha3 `KubernetesCluster` and `Machine` types.
+- [ ] Finish the v1alpha1 conversion (KubernetesCluster, Machine, raw `status.legacy`) and test it against a live API server.
+- [ ] Add the `NodePool` kind: template (machine class, bootstrap template ref, versions, labels, taints), `strategy{maxSurge, maxUnavailable}`, `/scale`, status (`replicas`, `readyReplicas`, `updatedReplicas`, `currentMachineSet`) and conditions `Accepted`, `Progressing`, `Ready`.
+- [ ] Add the `MachineSet` kind: `replicas`, selector, template; no strategy.
+- [ ] Rename the inline `NodePool`/`NodePoolStatus` Go types of `KubernetesCluster` (e.g. `ClusterNodePool`) so the kind can take the name.
+- [ ] Release `vitistack/common` and port talos-operator to v1alpha3 (className instead of provider, `spec.osVersion`, `status.addresses`, Machine conditions instead of phase).
+
+Talos bootstrap provider (in talos-operator):
+
+- [ ] Define `TalosConfig` and `TalosConfigTemplate` (`kubebuilder create api --group talos`) with the bootstrap contract status (`dataSecretName`, `dataFormat`, `image`, `versions`, conditions `Accepted`, `BootstrapReady`, `Applied`); a `TalosConfig` is owned by its Machine.
+- [ ] Report `InPlaceUpdates=False` on the classes we serve, so workers are replaced.
 - [ ] Deliver the `dataSecretName` Secret as nocloud user-data from kubevirt-operator (machine provider contract; other repository).
-- [ ] Record the MachineSet controller and replace strategy in an ADR superseding 0013 and the fixed surge of 0017.
-- [ ] Check that the new node runs the target version and its Kubernetes Node is ready.
-- [ ] Treat a new node on the wrong Talos version as a fatal error and leave the old worker untouched.
-- [ ] Drain the old worker, delete its Kubernetes Node, then delete its Machine, one step per pass.
-- [ ] Grant the reconciler RBAC to delete Machines.
-- [ ] Add an envtest spec for a full worker replacement.
+
+NodePool controller:
+
+- [ ] Create one NodePool per `spec.nodePools[]`, owned by the cluster; copy `replicas` for fixed pools, leave it to the autoscaler for autoscaled ones.
+- [ ] Hash the template and find the current MachineSet by its `vitistack.io/template-hash` label.
+- [ ] Replace: create a MachineSet `<cluster>-<pool>-<random>`, scale it up within `maxSurge`, wait for its Machines to be `Ready`, then scale the old one down within `maxUnavailable`; delete a MachineSet at zero replicas.
+- [ ] Take a new Kubernetes version only after the cluster reports `ControlPlaneUpgraded=True`.
+- [ ] Report NodePool status and conditions, and the cluster's `WorkersReady`.
+
+MachineSet controller:
+
+- [ ] Create the bootstrap config from the class's worker template, then the Machine referring to it, one Machine per pass.
+- [ ] Scale down: delete Machines that aren't `Ready` first, then the oldest.
+
+Teardown and checks:
+
+- [ ] Add a cluster-provider finalizer on worker Machines that drains the node and deletes its Kubernetes Node before the Machine goes (proposal §8.4).
+- [ ] Add `DeleteNode` to the workload adapter for that finalizer.
+- [ ] Check that a new node runs the target version and its Kubernetes Node is ready before it counts as `Ready`.
+- [ ] Treat a new node on the wrong Talos version as a fatal error and leave the old MachineSet untouched.
+- [ ] Record the NodePool/MachineSet design in an ADR superseding 0013, 0014 and the fixed surge of 0017.
+
+Tests and rig:
+
+- [ ] Envtest specs for a full replace rollout across both controllers, including scale during a rollout.
 - [ ] Add a fake machine provider in `hack/` that boots a QEMU VM for a new Machine with its bootstrap Secret as nocloud user-data.
 - [ ] Verify a full worker replacement live on the rig.
 
@@ -77,7 +116,7 @@ reconciler is frozen; the items marked "rework" move into it.
 - [ ] Allow a retry of the same version after a rollback.
 - [ ] Surface a node that stays running but never becomes ready after an upgrade.
 - [ ] Make `Upgrade` non-blocking instead of waiting for the installer to finish.
-- [ ] Garbage-collect MachineSets and Machines through owner references when the KubernetesCluster is deleted, with a test.
+- [ ] Garbage-collect NodePools, MachineSets, Machines, and bootstrap configs through owner references when the KubernetesCluster is deleted, with a test.
 
 ## Migration
 
@@ -86,7 +125,7 @@ reconciler is frozen; the items marked "rework" move into it.
 
 ## Plumbing
 
-- [ ] Watch owned Machines from the MachineSet reconciler so rollout progress triggers a reconcile instead of a 15 s requeue.
+- [ ] Watch owned objects (NodePool: MachineSets; MachineSet: Machines) so rollout progress triggers a reconcile instead of a 15 s requeue.
 - [ ] Decide which Machine status address is the node's Talos API address.
 - [ ] Validate the `osVersion` format with a validating webhook.
 - [ ] Move the `vitistack.io/managed-by` annotation key to `vitistack/common`.
@@ -102,7 +141,7 @@ reconciler is frozen; the items marked "rework" move into it.
 - [x] Start each reconcile with a `tracing.Start` span (tracing off by default via `OTEL_SDK_DISABLED`).
 - [ ] Remove the scaffold TODO and the leftover `logf.FromContext` call.
 - [ ] Use or remove the unused fields in `ControllerConfig`.
-- [ ] Use the v1alpha3 terms in docs and ADRs: `TalosMachineConfig` → `TalosConfig`, OS provider → bootstrap provider, NodePool → MachineSet.
+- [ ] Use the v1alpha3 terms in docs and ADRs: `TalosMachineConfig` → `TalosConfig`, OS provider → bootstrap provider, pool (NodePool) vs set (MachineSet).
 
 ## Rig experiments
 

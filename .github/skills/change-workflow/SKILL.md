@@ -42,7 +42,7 @@ code you touch first.
   place you know the order of checks, calls, or errors could shift.
 - **Open questions**, each with your recommended answer.
 
-Check the outline against the go-design self-review before posting it.
+Check the outline against the go-design Review checklist before posting it.
 
 ## 2. Outline review
 

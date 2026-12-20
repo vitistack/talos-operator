@@ -22,6 +22,12 @@ outline's list of intended behaviour changes.
 
 Hunt, in this order:
 
+0. **Safety first:** for each delete, drain, cordon, reboot, upgrade, or
+   Machine create in the changed code, find the gate in front of it and try
+   to get past it: a read error taken as success, a stale or missing object,
+   a second pass while the first action is still in flight, two nodes
+   qualifying at once. Check every invariant in AGENTS.md "Safety". A breach
+   is the most important finding there is.
 1. **Behaviour changes not listed as intended:** order of checks, which wait or
    error wins when two apply, conditions, reasons, and messages, requeue
    values, adapter calls made or skipped, status fields set or dropped, logs.
@@ -31,7 +37,7 @@ Hunt, in this order:
 3. **Rule violations:** AGENTS.md and the skills, such as status written outside
    the deferred apply, `err.Error()` in messages, sleeping in Reconcile,
    forbidden imports, cuts instead of concepts, and naming. Walk go-design's
-   "Code review checklist" item by item.
+   "Review checklist" item by item.
 4. **Tests:** branches no test covers, and tests that cannot fail.
 
 Confirm every behaviour or bug finding with the smallest test that fails if

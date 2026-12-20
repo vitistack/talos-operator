@@ -1,146 +1,123 @@
 ---
 name: reconciler-tdd
-description: Test-driven workflow for vitistack controller-runtime reconcilers in talos-operator - table-driven unit tests with controller-runtime's fake client and hand-written Talos/Workload fakes, plus a manager-driven envtest suite per controller. Use whenever adding, changing, fixing, or refactoring reconciler behavior, before writing production code.
+description: The single home of the testing rules in talos-operator - test-first workflow, stdlib table-driven unit tests with controller-runtime's fake client and hand-written Talos/Workload fakes, envtest suites, and which cases every reconciler needs. Use whenever adding, changing, fixing, or refactoring reconciler or adapter behaviour, before writing production code.
 ---
 
 # Test-driven reconcilers
 
-Every reconciler has both test layers. Neither replaces the other:
+Adapter-specific test setups (loopback Talos server, envtest workload
+cluster) are in `talos-adapters`; everything else about tests is here.
+
+Every reconciler has both test layers, and a change isn't done without both.
+Neither replaces the other:
 
 - **Unit tests** (stdlib `testing`, fake client): one table case per return
   branch and phase transition. Fast; pin exact `ctrl.Result`, errors,
-  conditions, finalizers, and adapter call counts.
-- **Envtest suite** (Ginkgo/Gomega, real API server, running manager): the
-  behaviour a user sees over many passes — cluster bring-up to `Ready`, waiting
-  on `NetworkNamespace` and `Machine` readiness, scale-up/scale-down, rolling
-  upgrades, `FatalError` recovery on spec change, deletion, and provider
-  filtering. This catches what a single `Reconcile` call can't: watch events,
-  finalizers on a real API server, CRD validation, server-side apply field
-  ownership, and rate-limiter backoff.
+  conditions, status fields, finalizers, and adapter calls.
+- **Envtest specs** (Ginkgo/Gomega, real API server): what a single
+  fake-client call can't show: CRD validation and defaults, finalizers on a
+  real API server, server-side apply field ownership, and behaviour over many
+  passes (a rolling upgrade from start to finish).
 
 ## Workflow (red, green, refactor)
 
-1. **Red.** Add one table case describing the behavior: the observed state
-   (cluster + child objects + fake Talos/Workload state) and the expected
-   result, error, condition reason, finalizer, and adapter calls. Run it and
-   see it fail for the expected reason (not a compile error or nil-logger panic).
+1. **Red.** Add one table case describing the behaviour: the observed state
+   (cluster, child objects, fake Talos/Workload state) and the expected
+   result, error, condition reason, status, and adapter calls. Run it and see
+   it fail for the expected reason (not a compile error or nil-logger panic).
 2. **Green.** Write the least production code that makes it pass.
-3. **Refactor.** Clean up with all cases green. Run with `-race`.
-4. Repeat per behavior. A bug fix starts with a case that reproduces it.
-5. **Prove the test bites.** For a test that passed without you seeing it red
-   (e.g. written after the code), break the code it guards briefly and watch it
-   fail. A test that can't fail is worse than none.
+3. **Refactor.** Clean up with all cases green.
+4. Repeat per behaviour. A bug fix starts with a case that reproduces it and
+   fails without the fix.
+5. **Prove the test bites.** For a test you didn't see red (written after the
+   code, or guarding a refactor), break the code it guards briefly and watch
+   it fail. A test that can't fail is worse than none.
 
-Run a single test while iterating:
-`go test -race ./internal/controller/vitistack -run TestKubernetesClusterReconcile`
+Always run with `-race`. While iterating:
+`go test -race ./internal/controller/vitistack -run TestEnsureOSVersion`
 
-## Unit test shape
+## Unit tests
 
-- Stdlib `testing` only, table-driven, `t.Run` + `t.Parallel()`.
-- Ginkgo/Gomega are only for the envtest suites.
-- Plain comparisons (`if got != want`), `errors.Is` for errors.
+- Stdlib `testing` only: table-driven, `t.Run` subtests, `t.Parallel()` where
+  safe, `t.Helper()`, `t.TempDir()`, `t.Cleanup()`. No assertion or mocking
+  libraries; Ginkgo/Gomega only in envtest.
+- Plain comparisons; `errors.Is` / `errors.As` for errors. Failures say
+  `got X, want Y`, with the input when the subtest name doesn't show it.
+- Pass `testCtx(t)` (`logr.NewContext(t.Context(), logr.Discard())`):
+  reconcilers read their logger from `ctx`.
+- Build the reconciler as a struct literal with
+  `fake.NewClientBuilder().WithScheme(testScheme(t))`, adding
+  `WithStatusSubresource(&KubernetesCluster{})` when status is written and
+  `WithInterceptorFuncs` to inject API errors (read errors, apply conflicts).
+- Fixtures (`testCluster`, `controlPlanes`, `machine`, `running`,
+  `talosconfigSecret`) and the fakes live in
+  `kubernetescluster_controller_unit_test.go`. The base cluster is already
+  managed by v2 and on the `talos` provider; cases change only what they test.
 
 ### Hand-written fakes
 
-Keep fakes in `*_controller_unit_test.go`. One field per return value, counters
-per call that matters; no call-order assertions.
+One field per return value, a record per call that matters (which node was
+drained, upgraded, rebooted); no call-order assertions.
 
 ```go
 type fakeTalos struct {
 	nodes      map[string]NodeInfo
 	upgradeErr error
 
-	upgradeCalls int
+	upgraded []string
 }
 
-func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, _, _ string) error {
-	f.upgradeCalls++
+func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, nodeIP, _ string) error {
+	f.upgraded = append(f.upgraded, nodeIP)
 	return f.upgradeErr
 }
 ```
 
-### Reconciler under test
-
-```go
-func newTestReconciler(t *testing.T, tc TalosUpgrader, cb ConfigBuilder, wc WorkloadClient, objs ...client.Object) *KubernetesClusterReconciler {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	if err := v1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	c := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&v1.KubernetesCluster{}). // status writes behave like a real API server
-		WithObjects(objs...).
-		Build()
-	return &KubernetesClusterReconciler{
-		Client:        c,
-		Scheme:        scheme,
-		Talos:         tc,
-		ConfigBuilder: cb,
-		Workload:      wc,
-	}
-}
-
-// Reconcile reads its logger from ctx and gets nil without one.
-func testCtx(t *testing.T) context.Context {
-	return logr.NewContext(t.Context(), logr.Discard())
-}
-
-var errTerminal = reconcile.TerminalError(nil) // errors.Is matches any TerminalError
-```
-
-The base test object already has the finalizer and `talos` provider so a single
-`Reconcile` reaches the phase under test; cases `mutate` it.
-
 ### Table fields
 
-`name`, `talos`, `workload`, `objs`, `mutate func(*v1.KubernetesCluster)`,
-`absent bool`, then wants: `wantResult ctrl.Result`, `wantErr error`,
-`wantReason string`, `wantFinalizer bool`, and call counts. After `Reconcile`,
-re-`Get` the object and check finalizer and condition reason. Check the full
-status in a dedicated test for the ready path.
+`name`, the fakes, `objs`, `funcs` (interceptors), the starting status, then
+wants: `wantResult`, `wantErr`, `wantCondition`, `wantReason`, the adapter
+calls (`wantDrained`, `wantUpgraded`, ...), and the status written. See
+`TestEnsureOSVersion` in `upgrade_controlplanes_test.go`. A pure decision
+function (go-design: observe, decide, act) gets its own plain table
+(`TestNextControlPlaneStep`).
 
 ## Required unit cases
 
-Each return branch of the reconciler gets a case:
+For the reconciler as built today, each return branch has a case:
 
-- object gone; other provider; finalizer added (no external call)
-- `FatalError` at current generation skipped; at an older generation retried
-- invalid spec (even CP replicas, 0 nodepools) -> `FatalError` + terminal error
-- `NetworkNamespace` not ready -> requeue, no `Machine` created
-- `Machine` provisioning / failure timeout -> condition + requeue
-- Talos bootstrap stages: CP-0 apply -> bootstrap -> kubeconfig -> remaining CPs -> workers
-- `*RetryError` -> `RequeueAfter`, nil error; `*RejectedError` -> `FatalError` + terminal; plain error -> err
-- scale-down: etcd remove -> drain -> delete Node -> delete `Machine` (one at a time)
-- rolling upgrade: blocked on unhealthy etcd/nodes; upgrades one node per pass; converges to `Ready`
-- deletion: no finalizer; owned resources deleted; already gone -> finalizer removed; delete error retries
-- status apply conflict -> `RequeueAfter: requeueStatusConflict` (via fake client `WithInterceptorFuncs`)
+- object gone; other provider; not managed by v2 (finalizer removed);
+  finalizer added (no external call); deletion removes only our finalizer
+- empty target version: no-op
+- credentials Secret missing (wait) or unreadable (error)
+- `*RetryError` -> `RequeueAfter`, nil error; `*RejectedError` -> `FatalError`
+  + terminal error; plain error -> `TransientError` + error
+- status apply conflict -> `RequeueAfter: requeueStatusConflict`
+- each phase's waits, gates, and actions; for upgrades: at most one node
+  changes per pass, the etcd and readiness gates block, and the upgrade
+  converges
+- every Safety invariant in AGENTS.md that the change touches
 
-## Envtest suite
+A new phase or controller adds its branches here as it is built (see
+`docs/implementation-plan.md` for what is planned).
 
-One `Describe` per controller in `<kind>_controller_test.go`, run by `make test`
-(needs `COMMON_CRDS_DIR` and `KUBEBUILDER_ASSETS`; focus with `-ginkgo.focus`):
+## Envtest specs
 
-- `BeforeEach`: a fresh namespace (`createTestNamespace`), fresh concurrency-safe
-  in-memory fakes (`fakes_test.go`), and `startManager(ns, setup)` from
-  `suite_test.go`. Each spec gets its own namespace-scoped manager so nothing
-  leaks between specs.
-- Object helpers live in `suite_test.go`; poll with `Eventually`/`Consistently`
-  and pass `Gomega` through so failed Gets retry.
-- Spec changes go through a retrying Get/Update (`Eventually`).
-- Server-side apply ownership (no duplicated slices, dropped fields) is checked
-  by calling `Reconcile` directly against `k8sClient` after seeding status with
-  the same field owner.
+`make test` runs them (it sets `KUBEBUILDER_ASSETS` and the common CRDs);
+focus with `-ginkgo.focus`. They live in `<kind>_controller_test.go`; the
+suite setup is in `suite_test.go`.
 
-Required specs:
+- Each spec creates its own namespace (`GenerateName: testNamespacePrefix`),
+  so nothing leaks between specs.
+- Today the specs call `Reconcile` directly against `k8sClient` with the unit
+  fakes, pass by pass. That is the way to check server-side apply ownership:
+  seed status with the same field owner, reconcile, and read it back.
+- Poll with `Eventually`/`Consistently` when something else (a manager, a
+  watch) moves state; change specs through a retrying Get/Update.
+- Logs go through slog to `GinkgoWriter`; never zap.
 
-- bring-up: finalizer added; waits for `NetworkNamespace`; creates `Machine` CRs;
-  bootstraps Talos; reaches `Ready` with full status
-- other provider: ignored (no finalizer, no child resources, no external calls)
-- spec changes: scale-up, scale-down (clean etcd/drain ordering), invalid spec ->
-  `FatalError` until fixed
-- transient errors: `TransientError`, then `Ready` once the fake recovers
-- rolling upgrade: upgrades one node at a time, respects etcd health gate
-- deletion: cleans up owned resources and Secret, removes finalizer; retries
-  failing cleanup without orphaning
+Required specs: status written on a real API server; handback to v1 and
+deletion; each rolling upgrade (control planes, workers) from start to
+finish, including the status fields we own. A manager-driven spec (watches,
+`startManager`, concurrency-safe fakes) comes with the first phase that
+depends on a watch.

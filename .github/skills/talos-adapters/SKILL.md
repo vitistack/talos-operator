@@ -1,105 +1,84 @@
 ---
 name: talos-adapters
-description: Pattern for implementing the Talos gRPC/config adapter (internal/talos) and workload Kubernetes adapter (internal/workload) behind consumer-owned interfaces. Use when adding or modifying Talos RPC calls, config generation, version adapters, or workload cluster operations.
+description: The single home of the adapter rules in talos-operator - how internal/talos (Talos gRPC, later config generation) and internal/workload (workload cluster Kubernetes API) implement the controller's consumer-owned interfaces, map errors, and are tested. Use when adding or modifying Talos RPC calls, config generation, or workload cluster operations.
 ---
 
-# Talos & workload adapters pattern
+# Talos and workload adapters
 
-Follow `docs/ARCHITECTURE.md`. Work test-first before implementing new adapter
-methods or error mappings.
+Package boundaries and why they exist are in `docs/ARCHITECTURE.md`; Go rules
+(consumer-owned interfaces, concrete constructors) are in `go-design`; test
+workflow in `reconciler-tdd`. This skill covers what is specific to the
+adapters.
 
-## Where things live
+The interfaces and domain types are declared in the controller package and
+documented there: `TalosUpgrader`, `NodeInfo`, `NodeState`, `EtcdHealth`
+(`talos.go`), `WorkloadClient` (`workload.go`), `RetryError`,
+`RejectedError` (`errors.go`). Read those doc comments; they are the contract.
+`ConfigBuilder` is planned (implementation plan, ADR 0018) and not in code.
 
-- The **controller package** (`internal/controller/vitistack`) owns the
-  vocabulary: consumer interfaces (`TalosUpgrader`, `ConfigBuilder`,
-  `WorkloadClient`), domain types (`NodeInfo`, `NodeState`, `ClusterBundle`),
-  and typed errors (`RetryError`, `RejectedError`).
-  It never imports `internal/talos`, `internal/workload`,
-  `github.com/siderolabs/talos`, or `k8s.io/client-go/kubernetes`.
-- **`internal/talos`** implements `TalosUpgrader` and `ConfigBuilder`, importing
-  the controller package's types (dependency points inward). It never imports
-  `client.Client` or `ctrl`.
-- **`internal/workload`** implements `WorkloadClient`, importing the controller
-  package's types. It never imports `ctrl` or `internal/talos`.
-- `cmd/main.go` builds one stateless `*talos.Client` and one `*workload.Client`
-  and hands them to the reconciler.
+## Stateless, credentials per call
 
-Keep interfaces narrow—only the methods the reconciler actually calls.
-
-## Statelessness & per-cluster credentials
-
-- Adapters hold only static operator configuration (RPC timeouts, version
-  adapter registry). The reconciler passes the declared image (factory,
-  platform, schematic) and the target version; the adapter turns them into an
-  installer image and never reads the node's `machine.install.image` (ADR 0019).
-- Per-cluster credentials (`talosconfig []byte` or `kubeconfig []byte`) and
-  target node IPs are passed as arguments to each call.
-- Every method takes `ctx context.Context` first and applies an explicit
-  per-operation timeout via `context.WithTimeout` so an unresponsive node never
+- Adapters hold only static operator configuration (timeouts, retry delay,
+  cordon marker). Per-cluster credentials (`talosconfig`, `kubeconfig`) and
+  node IPs or names are arguments to each call.
+- The installer image comes from the declared image and the target version,
+  never from the node's `machine.install.image` (ADR 0019). Until the declared
+  image field exists, the adapter swaps the tag on the node's image (interim).
+- Every method bounds its work with `context.WithTimeout`
+  (`RPCTimeout`; `InstallTimeout` for `Upgrade`), so an unresponsive node never
   hangs a reconcile worker.
-- Always close per-call Talos gRPC clients (`defer func() { _ = c.Close() }()`)
-  before returning.
+- Talos calls go straight to the node (`WithEndpoints(nodeIP)`), not proxied
+  through another node that may be rebooting. Close every per-call client:
+  `defer func() { _ = tc.Close() }()`.
+- Never wait for progress: return the observed state or a `*RetryError`, and
+  let the reconciler requeue. `Drain` evicts once per pod per call and
+  reports whether pods are left.
+- Normalise external values here (version tags, stage names, hostnames), so
+  the reconciler compares them exactly.
 
-## Shared error & state types
+## Error mapping
 
-```go
-type NodeState int // NodeStateUnknown, NodeStateMaintenance, NodeStateBooting, NodeStateRunning, NodeStateUpgrading, NodeStateRebooting
+All Talos SDK and gRPC types, status codes, and Kubernetes API errors stay
+inside the adapter. Each adapter has one `mapError`; it is the only place
+that inspects codes. `Message` is fixed, human-readable text; raw details
+stay in `Err` for logs. Wrap with operation and target
+(`"reading Talos version of 10.0.0.1"`).
 
-// NodeInfo is what the reconciler reads about one Talos node.
-type NodeInfo struct {
-	State     NodeState
-	OSVersion string // normalised by the adapter, e.g. "v1.14.7"
-	Ready     bool   // Talos MachineStatus ready: all services healthy, etcd included on control planes
-}
+`internal/talos` (`errors.go`):
 
-// RejectedError: retrying cannot help (invalid config, unsupported version).
-type RejectedError struct {
-	Message string
-	Err     error
-}
-
-// RetryError: the node or API cannot answer right now; try again after RetryAfter.
-type RetryError struct {
-	Message    string
-	RetryAfter time.Duration
-	Err        error
-}
-```
-
-## Talos / gRPC mapping
-
-All Talos SDK wire types, gRPC status codes, TLS maintenance-mode quirks, and
-Talos version-specific config differences stay unexported inside `internal/talos`:
-
-| Outcome | Adapter returns |
+| gRPC outcome | Returns |
 |---|---|
-| Maintenance probe: insecure `Version` succeeds | `NodeStateMaintenance`, `nil` |
-| `MachineStatus` stage booting / running / upgrading / rebooting | matching `NodeState`, `nil` |
-| `Bootstrap`: already bootstrapped | `nil` (idempotent success) |
-| `codes.Unavailable`, `codes.DeadlineExceeded`, `io.EOF`, connection refused | `*RetryError{RetryAfter: ...}` |
-| `codes.InvalidArgument`, `codes.FailedPrecondition`, incompatible version | `*RejectedError{Message: ...}` |
-| `Upgrade`: request accepted | `nil`; progress is observed through `Node` |
-| `Upgrade`: Talos etcd pre-checks fail (plain error, no gRPC code) | wrapped error (controller backs off) |
-| Anything else | plain wrapped error |
+| `Unavailable`, `DeadlineExceeded` | `*RetryError` |
+| `Unauthenticated`, `PermissionDenied` | `*RejectedError` |
+| `Unimplemented` (e.g. Talos below 1.13) | `*RejectedError` |
+| `InvalidArgument` | `*RejectedError` |
+| `FailedPrecondition` with exactly the upgrade lock message | `*RetryError` |
+| other `FailedPrecondition` | `*RejectedError` |
+| anything else, incl. Talos pre-check failures without a code | wrapped error |
 
-Notes:
+The lock message is matched against one named constant, because Talos uses
+the same code for permanent preconditions; it is the only string match.
 
-- Never block or `time.Sleep` waiting for a node to reboot; return the state or
-  `*RetryError` and let the reconciler requeue.
-- Only safe, human-readable text goes into `RejectedError.Message`; raw gRPC or
-  Talos details stay in `Err` for logs.
-- Wrap errors with operation and target:
-  `fmt.Errorf("applying talos config to %s: %w", nodeIP, err)`.
-- Prefer `grpc/status.Code(err)` and `errors.Is` over string matching.
+`internal/workload` (`client.go`):
+
+| API outcome | Returns |
+|---|---|
+| network error, `ServiceUnavailable`, `ServerTimeout`, `Timeout`, `TooManyRequests` | `*RetryError` |
+| `Unauthorized`, `Forbidden`, invalid kubeconfig | `*RejectedError` |
+| anything else | wrapped error |
+
+Inside `Drain`, an eviction answered `NotFound` (pod gone) or
+`TooManyRequests` (blocked by a PodDisruptionBudget) is not an error: the pod
+counts as left, and `Drain` reports false.
 
 ## Testing adapters
 
-- **`internal/talos`**: table-driven unit tests (`t.Parallel()`) for error
-  mapping (every gRPC status code and sentinel), version-specific config patch
-  generation, and tenant patch application. RPCs run through the real Talos
-  client against an in-process mutual-TLS gRPC server on loopback
-  (`server_test.go`), with no test-only seam.
+- **`internal/talos`**: table tests for pure mappings (errors, stages, image
+  tag). RPCs run through the real Talos client against an in-process mutual-TLS
+  gRPC server on loopback with a generated talosconfig (`server_test.go`); no
+  test-only seam in production code.
 - **`internal/workload`**: stdlib tests against an envtest API server started
   in `TestMain` (real eviction, PodDisruptionBudget, and graceful-deletion
   behaviour; no kubelet, so tests delete terminating pods themselves). They
   skip when no envtest binaries are found.
+- Every row of the error tables has a case.
