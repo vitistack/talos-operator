@@ -167,10 +167,7 @@ func (r *TalosConfigReconciler) writeBootstrapData(ctx context.Context, config *
 	if err != nil {
 		return err
 	}
-	intent, err := machineIntent(config, in)
-	if err != nil {
-		return err
-	}
+	intent := machineIntent(config, in)
 	image := config.Spec.Template.Image
 	schematicID, err := r.Builder.SchematicID(ctx, image.Factory, installerExtensions(config, in.machine.Spec.ClassName))
 	if err != nil {

@@ -38,7 +38,9 @@ const (
 // renderInputs is what a worker's config is rendered from, besides its
 // TalosConfig.
 type renderInputs struct {
-	machine  *vitistackv1alpha3.Machine
+	machine *vitistackv1alpha3.Machine
+	// mac is the Machine's primary interface, the first it reports.
+	mac      net.HardwareAddr
 	endpoint string
 	// discovery is the TalosClusterConfig's cluster discovery setting.
 	discovery     *bool
@@ -62,7 +64,13 @@ func (r *TalosConfigReconciler) readInputs(ctx context.Context, config *talosv1a
 	if err != nil {
 		return renderInputs{}, err
 	}
-	addr, err := r.readAddress(ctx, m)
+	// The machine provider reports MACs it generated; a malformed one is a
+	// bug there, so it is a plain error, not a wait.
+	mac, err := net.ParseMAC(m.Status.Hardware.Interfaces[0].MAC)
+	if err != nil {
+		return renderInputs{}, fmt.Errorf("parsing MAC of machine %s: %w", m.Name, err)
+	}
+	addr, err := r.readAddress(ctx, client.ObjectKeyFromObject(m), mac)
 	if err != nil {
 		return renderInputs{}, err
 	}
@@ -70,7 +78,7 @@ func (r *TalosConfigReconciler) readInputs(ctx context.Context, config *talosv1a
 	if err != nil {
 		return renderInputs{}, err
 	}
-	return renderInputs{machine: m, endpoint: endpoint, discovery: discovery, address: addr, secretsBundle: bundle}, nil
+	return renderInputs{machine: m, mac: mac, endpoint: endpoint, discovery: discovery, address: addr, secretsBundle: bundle}, nil
 }
 
 // readMachine reads the Machine that controls the TalosConfig. It must have
@@ -130,21 +138,17 @@ func (r *TalosConfigReconciler) readDiscovery(ctx context.Context, cluster *viti
 
 // readAddress reads the static address of the Machine's primary interface
 // from the NetworkConfiguration of the same name.
-func (r *TalosConfigReconciler) readAddress(ctx context.Context, m *vitistackv1alpha3.Machine) (machineAddress, error) {
+func (r *TalosConfigReconciler) readAddress(ctx context.Context, key client.ObjectKey, mac net.HardwareAddr) (machineAddress, error) {
 	var nc vitistackv1alpha1.NetworkConfiguration
-	if err := r.Get(ctx, client.ObjectKeyFromObject(m), &nc); err != nil {
-		return machineAddress{}, readError(err, reasonWaitingForAddress, "NetworkConfiguration "+m.Name)
-	}
-	mac, err := net.ParseMAC(m.Status.Hardware.Interfaces[0].MAC)
-	if err != nil {
-		return machineAddress{}, fmt.Errorf("parsing MAC of machine %s: %w", m.Name, err)
+	if err := r.Get(ctx, key, &nc); err != nil {
+		return machineAddress{}, readError(err, reasonWaitingForAddress, "NetworkConfiguration "+key.Name)
 	}
 	for _, iface := range nc.Status.NetworkInterfaces {
 		if sameMAC(iface.MacAddress, mac) {
 			return interfaceAddress(nc.Name, iface)
 		}
 	}
-	return machineAddress{}, waitFor(reasonWaitingForAddress, "Waiting for an address for Machine "+m.Name)
+	return machineAddress{}, waitFor(reasonWaitingForAddress, "Waiting for an address for Machine "+key.Name)
 }
 
 // sameMAC compares MACs as addresses, since providers write them in different

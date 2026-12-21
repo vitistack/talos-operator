@@ -129,8 +129,6 @@ func TestReconcile(t *testing.T) {
 	noDiskPath.Status.Hardware.Disks = []vitistackv1alpha3.HardwareDisk{{Path: ""}}
 	noPort := kubernetesCluster()
 	noPort.Status.Endpoint.Port = 0
-	twoLinks := talosConfig()
-	twoLinks.Spec.Template.Network.Links = append(twoLinks.Spec.Template.Network.Links, talosv1alpha3.Link{Alias: "net1", Select: talosv1alpha3.LinkSelector{MAC: "primary"}})
 
 	for _, tc := range []reconcileCase{
 		{name: "renders a worker", config: talosConfig(), objs: inputs(),
@@ -193,8 +191,6 @@ func TestReconcile(t *testing.T) {
 
 		{name: "address outside its subnet", config: talosConfig(), objs: replace(inputs(), outsideSubnet),
 			wantErr: true, wantReady: metav1.ConditionFalse, wantReadyReason: reasonTransientError},
-		{name: "two links are rejected", config: twoLinks, objs: inputs(),
-			wantErr: true, wantTerminal: true, wantReady: metav1.ConditionFalse, wantReadyReason: reasonNotAccepted, wantAccepted: metav1.ConditionFalse, wantAcceptReason: reasonInvalidConfig},
 		{name: "image factory unavailable", config: talosConfig(), objs: inputs(),
 			builder: func(f *fakeBuilder) {
 				f.schematicErr = &outcome.RetryError{Message: "Image factory is unavailable", RetryAfter: 7 * time.Second}

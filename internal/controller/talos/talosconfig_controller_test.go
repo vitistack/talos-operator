@@ -17,6 +17,8 @@ limitations under the License.
 package talos
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	talosv1alpha3ac "github.com/vitistack/talos-operator/api/talos/v1alpha3/applyconfiguration/talos/v1alpha3"
@@ -154,6 +157,20 @@ var _ = Describe("TalosConfig Controller", func() {
 		Expect(res).To(Equal(ctrl.Result{}))
 		Expect(builder.intent).To(BeNil())
 
+		By("not rendering again when the template it was copied from changes")
+		tmpl := &talosv1alpha3.TalosConfigTemplate{ObjectMeta: metav1.ObjectMeta{Name: namespace}, Spec: config.Spec.Template}
+		Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, tmpl) })
+		got.Spec.TemplateRef = &talosv1alpha3.TemplateReference{Group: talosv1alpha3.GroupVersion.Group, Kind: "TalosConfigTemplate", Name: tmpl.Name}
+		Expect(k8sClient.Update(ctx, &got)).To(Succeed())
+		_, _ = reconcile()
+		builder.intent = nil
+		tmpl.Spec.Network.Nameservers = []string{"192.0.2.53"}
+		Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
+		res, _ = reconcile()
+		Expect(res).To(Equal(ctrl.Result{}))
+		Expect(builder.intent).To(BeNil())
+
 		By("rendering again when the bootstrap data Secret is gone")
 		Expect(k8sClient.Delete(ctx, &data)).To(Succeed())
 		_, _ = reconcile()
@@ -175,6 +192,27 @@ var _ = Describe("TalosConfig Controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(config), &got)).To(Succeed())
 		Expect(got.Status.Install).To(BeNil())
 		Expect(got.Status.DataSecretName).To(Equal(config.Name + "-bootstrap"))
+	})
+})
+
+var _ = Describe("Samples", func() {
+	It("are accepted by the API server", func() {
+		ns := &corev1.Namespace{GenerateName: "samples-"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		for file, obj := range map[string]client.Object{
+			"talos_v1alpha3_talosconfigtemplate.yaml": &talosv1alpha3.TalosConfigTemplate{},
+			"talos_v1alpha3_talosclusterconfig.yaml":  &talosv1alpha3.TalosClusterConfig{},
+			"talos_v1alpha3_talosconfig.yaml":         &talosv1alpha3.TalosConfig{},
+		} {
+			b, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "samples", file))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(yaml.UnmarshalStrict(b, obj)).To(Succeed(), file)
+			if _, namespaced := obj.(*talosv1alpha3.TalosConfig); namespaced {
+				obj.SetNamespace(ns.Name)
+			}
+			Expect(k8sClient.Create(ctx, obj)).To(Succeed(), file)
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, obj) })
+		}
 	})
 })
 

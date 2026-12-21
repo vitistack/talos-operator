@@ -127,10 +127,7 @@ func TestLinkIntentWithoutTemplateLink(t *testing.T) {
 	mac, _ := net.ParseMAC(testMAC)
 	addr := machineAddress{address: netip.MustParsePrefix("10.0.0.21/24")}
 
-	got, err := linkIntent(nil, mac, addr)
-	if err != nil {
-		t.Fatalf("linkIntent error = %v", err)
-	}
+	got := linkIntent(nil, mac, addr)
 	if got.Alias != defaultLinkAlias || got.MTU != 0 || got.Address != addr.address {
 		t.Errorf("linkIntent = %+v, want net0 with the address and no MTU", got)
 	}
