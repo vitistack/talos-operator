@@ -1,6 +1,7 @@
 package talos
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -28,7 +29,7 @@ func factoryServer(t *testing.T, status int, body string) (*Client, string, *str
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	c := NewClient(Config{HTTPClient: srv.Client(), RetryAfter: 7 * time.Second})
+	c := NewClient(Config{HTTPClient: srv.Client(), RPCTimeout: 5 * time.Second, RetryAfter: 7 * time.Second})
 	return c, strings.TrimPrefix(srv.URL, "https://"), &got
 }
 
@@ -113,7 +114,7 @@ func TestSchematicIDUnreachable(t *testing.T) {
 func TestSchematicIDWithoutHTTPClient(t *testing.T) {
 	t.Parallel()
 	_, factory, _ := factoryServer(t, http.StatusCreated, `{"id":"x"}`)
-	c := NewClient(Config{RetryAfter: 7 * time.Second})
+	c := NewClient(Config{RPCTimeout: 5 * time.Second, RetryAfter: 7 * time.Second})
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("SchematicID panicked: %v", r)
@@ -123,5 +124,32 @@ func TestSchematicIDWithoutHTTPClient(t *testing.T) {
 	_, err := c.SchematicID(t.Context(), factory, nil)
 	if _, ok := errors.AsType[*outcome.RetryError](err); !ok {
 		t.Fatalf("SchematicID error = %v, want a RetryError (test CA not trusted)", err)
+	}
+}
+
+// RPCTimeout bounds a factory that never answers, like every other call, so
+// an HTTPClient without its own Timeout can't hang a reconcile worker.
+func TestSchematicIDTimesOut(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) }) // runs before srv.Close, which waits for the handler
+	c := NewClient(Config{HTTPClient: srv.Client(), RPCTimeout: 50 * time.Millisecond, RetryAfter: 7 * time.Second})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err := c.SchematicID(ctx, strings.TrimPrefix(srv.URL, "https://"), nil)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("SchematicID took %v, want it bounded by RPCTimeout", elapsed)
+	}
+	if _, ok := errors.AsType[*outcome.RetryError](err); !ok {
+		t.Fatalf("SchematicID error = %v, want a RetryError", err)
 	}
 }

@@ -27,7 +27,11 @@ const (
 	testFactory       = "factory.example"
 	testSchematicID   = "abc123"
 	testMachineClass  = "local"
-	oldTalosVersion   = "v1.13.5"
+	// testKubernetesVersion is the Kubernetes version the cluster declares.
+	testKubernetesVersion = "1.33.2"
+	// testRejection is the message of an upgrade Talos refuses.
+	testRejection   = "not supported"
+	oldTalosVersion = "v1.13.5"
 	// earlierTalosVersion is a target the spec asked for before testTargetVersion.
 	earlierTalosVersion = "v1.14.0"
 )
@@ -69,12 +73,27 @@ type fakeTalos struct {
 	// node in nodes as a healthy voting member.
 	etcd    map[string]EtcdHealth
 	etcdErr error
+	// checkErrs fails CheckUpgrade by node version.
+	checkErrs map[string]error
 
 	upgraded []string
 	// images are the installer image refs Upgrade was given, in call order.
 	images    []string
 	forfeited []string
 	rebooted  []string
+	checked   []upgradeCheck
+}
+
+// upgradeCheck is one CheckUpgrade call.
+type upgradeCheck struct {
+	nodeVersion       string
+	targetVersion     string
+	kubernetesVersion string
+}
+
+func (f *fakeTalos) CheckUpgrade(nodeVersion, targetVersion, kubernetesVersion string) error {
+	f.checked = append(f.checked, upgradeCheck{nodeVersion: nodeVersion, targetVersion: targetVersion, kubernetesVersion: kubernetesVersion})
+	return f.checkErrs[nodeVersion]
 }
 
 func (f *fakeTalos) Node(_ context.Context, _ []byte, nodeIP string) (NodeInfo, error) {
@@ -267,7 +286,7 @@ func talosConfig(name string) *talosv1alpha3.TalosConfig {
 		Spec: talosv1alpha3.TalosConfigSpec{
 			ClusterName: testClusterName,
 			Role:        talosv1alpha3.RoleControlPlane,
-			Version:     "1.33.2",
+			Version:     testKubernetesVersion,
 			OSVersion:   oldTalosVersion,
 			Template: talosv1alpha3.TalosConfigTemplateSpec{
 				Image: talosv1alpha3.InstallerImage{

@@ -17,6 +17,7 @@ limitations under the License.
 package vitistack
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -24,11 +25,14 @@ import (
 	. "github.com/onsi/gomega"
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // testNamespacePrefix names the namespace each spec creates.
@@ -72,30 +76,9 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		ns := envtestNamespace()
 		cluster := envtestCluster(ns.Name)
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
-		for _, s := range []*corev1.Secret{talosSecrets(), kubeconfigSecret()} {
-			s.Namespace = ns.Name
-			Expect(k8sClient.Create(ctx, s)).To(Succeed())
-		}
+		envtestControlPlanes(cluster)
 
 		nodeNames := map[string]string{cp0IP: cp0Node, cp1IP: cp1Node, cp2IP: cp2Node}
-		for _, m := range []*vitistackv1alpha3.Machine{
-			machine(cp2, vitistackv1alpha3.RoleControlPlane, cp2IP),
-			machine(cp0, vitistackv1alpha3.RoleControlPlane, cp0IP),
-			machine(cp1, vitistackv1alpha3.RoleControlPlane, cp1IP),
-		} {
-			m.Namespace = ns.Name
-			m.Labels[vitistackv1alpha3.ClusterLabel] = cluster.Name
-			status := m.Status
-			Expect(k8sClient.Create(ctx, m)).To(Succeed())
-			m.Status = status
-			Expect(k8sClient.Status().Update(ctx, m)).To(Succeed())
-
-			config := talosConfig(m.Name)
-			config.Namespace = ns.Name
-			config.Spec.ClusterName = cluster.Name
-			Expect(k8sClient.Create(ctx, config)).To(Succeed())
-		}
-
 		talos := &fakeTalos{nodes: map[string]NodeInfo{}}
 		for ip, name := range nodeNames {
 			talos.nodes[ip] = running(name, oldTalosVersion)
@@ -180,6 +163,42 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(talos.rebooted).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
 		Expect(workload.uncordoned).To(Equal([]string{cp0Node, cp1Node, cp2Node}))
 	})
+
+	It("stops after a fatal error until the cluster is paused and unpaused", func() {
+		ns := envtestNamespace()
+		cluster := envtestCluster(ns.Name)
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+		envtestControlPlanes(cluster)
+
+		talos := &fakeTalos{
+			nodes:     onOldVersion(),
+			checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+		}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
+		req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}
+
+		_, err := r.Reconcile(ctx, req)
+		Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeTrue(), "err = %v", err)
+		res, err := r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(ctrl.Result{}))
+		Expect(talos.checked).To(HaveLen(1))
+
+		talos.checkErrs = nil
+		for _, paused := range []bool{true, false} {
+			var got vitistackv1alpha3.KubernetesCluster
+			Expect(k8sClient.Get(ctx, req.NamespacedName, &got)).To(Succeed())
+			got.Spec.Paused = paused
+			Expect(k8sClient.Update(ctx, &got)).To(Succeed())
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		Expect(talos.upgraded).To(Equal([]string{cp0IP}))
+		var got vitistackv1alpha3.KubernetesCluster
+		Expect(k8sClient.Get(ctx, req.NamespacedName, &got)).To(Succeed())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, conditionReady)).To(BeNil())
+	})
 })
 
 // ownsStatusInstall reports whether the reconciler's field manager owns
@@ -192,6 +211,32 @@ func ownsStatusInstall(config *talosv1alpha3.TalosConfig) bool {
 		}
 	}
 	return false
+}
+
+// envtestControlPlanes creates the cluster's credentials Secrets and three
+// control plane Machines with addresses and TalosConfigs.
+func envtestControlPlanes(cluster *vitistackv1alpha3.KubernetesCluster) {
+	for _, s := range []*corev1.Secret{talosSecrets(), kubeconfigSecret()} {
+		s.Namespace = cluster.Namespace
+		Expect(k8sClient.Create(ctx, s)).To(Succeed())
+	}
+	for _, m := range []*vitistackv1alpha3.Machine{
+		machine(cp2, vitistackv1alpha3.RoleControlPlane, cp2IP),
+		machine(cp0, vitistackv1alpha3.RoleControlPlane, cp0IP),
+		machine(cp1, vitistackv1alpha3.RoleControlPlane, cp1IP),
+	} {
+		m.Namespace = cluster.Namespace
+		m.Labels[vitistackv1alpha3.ClusterLabel] = cluster.Name
+		status := m.Status
+		Expect(k8sClient.Create(ctx, m)).To(Succeed())
+		m.Status = status
+		Expect(k8sClient.Status().Update(ctx, m)).To(Succeed())
+
+		config := talosConfig(m.Name)
+		config.Namespace = cluster.Namespace
+		config.Spec.ClusterName = cluster.Name
+		Expect(k8sClient.Create(ctx, config)).To(Succeed())
+	}
 }
 
 // envtestNamespace creates a namespace for one spec.

@@ -53,7 +53,24 @@ func errorResult(statusPatch *kcStatusPatch, err error) (ctrl.Result, error) {
 	return ctrl.Result{}, err
 }
 
-// fatalCondition reports that reconciling stops until the spec changes.
+// fatalCondition reports that reconciling stops until the spec changes. To
+// retry without another change, pause and unpause the cluster: both bump the
+// generation.
 func fatalCondition(message string) *metav1.Condition {
 	return &metav1.Condition{Type: conditionReady, Status: metav1.ConditionFalse, Reason: conditionReadyReasonError, Message: message}
+}
+
+// stoppedByFatalError reports whether a fatal error was set at generation, the
+// cluster's current one, so the pass stops until the spec changes. A fatal
+// error from an older generation is removed so the pass starts afresh.
+func stoppedByFatalError(statusPatch *kcStatusPatch, generation int64) bool {
+	cond, ok := statusPatch.GetCondition(conditionReady)
+	if !ok || cond.Status != metav1.ConditionFalse || cond.Reason != conditionReadyReasonError {
+		return false
+	}
+	if cond.ObservedGeneration == generation {
+		return true
+	}
+	statusPatch.RemoveCondition(conditionReady)
+	return false
 }

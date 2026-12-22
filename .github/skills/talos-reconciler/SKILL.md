@@ -36,8 +36,10 @@ rather than a copy here.
 6. Deletion timestamp set: our finalizer absent -> return; else
    `handleDeletion`.
 7. `finalizers.Add`: return if it errored or added the finalizer.
-8. `spec.paused` -> return; deletion and handback above still run.
-   Empty `spec.osVersion` -> return.
+8. `halted`: `spec.paused`, or `Ready=False/Error` at the current generation
+   (ADR 0027) -> return; deletion and handback above still run. A fatal
+   condition from an older generation is removed. Empty `spec.osVersion` ->
+   return.
 9. `ensureOSVersion`: read the credentials Secrets, then the phase
    `ensureControlPlaneOSVersion`, then set `Upgrading` False with reason
    `Completed`. Workers wait for the NodePool and MachineSet controllers.
@@ -52,8 +54,7 @@ an external mutation). A phase reads like a table of contents: observe,
 decide, act (see go-design, Decomposing functions).
 
 Not built yet (tracked in `docs/implementation-plan.md`; don't write code that
-assumes them): skipping a pass while `FatalError` is set at the current
-generation, provider predicates and `Owns` watches, deletion cleanup of what
+assumes them): provider predicates and `Owns` watches, deletion cleanup of what
 v2 created, and the v1alpha3 phases and controllers.
 
 ## Error handling: once per phase

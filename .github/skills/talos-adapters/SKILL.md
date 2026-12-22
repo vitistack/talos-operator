@@ -25,7 +25,10 @@ doc comments; they are the contract.
 - The installer image comes from the declared image and the target version,
   never from the node's `machine.install.image` (ADR 0019). The reconciler
   builds the reference; `Upgrade` pulls and installs exactly what it is given.
-- Every method bounds its work with `context.WithTimeout`
+- Support rules come from machinery, not from our own version tables:
+  `CheckUpgrade` applies `compatibility.UpgradeableFrom` and
+  `SupportedWith` and asks no node (ADR 0027).
+- Every method that does I/O bounds its work with `context.WithTimeout`
   (`RPCTimeout`; `InstallTimeout` for `Upgrade`), so an unresponsive node never
   hangs a reconcile worker.
 - Talos calls go straight to the node (`WithEndpoints(nodeIP)`), not proxied

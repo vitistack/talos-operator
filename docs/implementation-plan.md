@@ -132,10 +132,10 @@ for the external `KubernetesCluster` type; acts only on our classes.
 
 ## Correctness
 
-- [ ] Stop retrying a fatal error until the spec generation changes.
-- [ ] Refuse a downgrade instead of treating it as a pending upgrade.
-- [ ] Check the target version against the Talos and Kubernetes support matrix.
-- [ ] Reject a target version newer than the Talos machinery library can render (`UnsupportedVersion`).
+- [x] Stop retrying a fatal error until the spec generation changes (ADR 0027).
+- [x] Refuse a downgrade Talos does not support; allow the ones it does (ADR 0027).
+- [x] Check the target version against the Talos and Kubernetes support matrix (ADR 0027).
+- [x] Reject a target version newer than the Talos machinery library knows (ADR 0027).
 - [ ] Take or require an etcd backup before upgrading control planes.
 - [ ] Allow a retry of the same version after a rollback.
 - [ ] Surface a node that stays running but never becomes ready after an upgrade.

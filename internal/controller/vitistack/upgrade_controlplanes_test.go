@@ -187,6 +187,25 @@ func TestEnsureOSVersion(t *testing.T) {
 			wantRecords:   []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
 		},
 		{
+			name: "installed control plane is rebooted when Talos now refuses its upgrade",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
+				},
+				checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+			},
+			objs:          controlPlanes(),
+			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonRebootingNode,
+			wantForfeited: []string{cp0IP},
+			wantRebooted:  []string{cp0IP},
+			wantRecords:   []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+		},
+		{
 			name: "installed control plane is rebooted",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
@@ -1014,6 +1033,78 @@ func TestEnsureOSVersion(t *testing.T) {
 				{machine: cp1, bootID: previousBootID, osVersion: testTargetVersion},
 			},
 		},
+		{
+			name: "upgrade Talos does not support is fatal before draining",
+			talos: &fakeTalos{
+				nodes:     onOldVersion(),
+				checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+			},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+		},
+		{
+			// The guard keeps the rollout from going on, not from giving a
+			// node it already upgraded its workloads back.
+			name: "upgrade Talos refuses for the remaining control planes still uncordons the upgraded one",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, testTargetVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
+				},
+				checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+			},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
+			objs:           controlPlanes(),
+			records:        []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp0Node},
+		},
+		{
+			name: "control plane on the target version is not checked",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, testTargetVersion),
+					cp1IP: running(cp1Node, oldTalosVersion),
+					cp2IP: running(cp2Node, oldTalosVersion),
+				},
+				checkErrs: map[string]error{testTargetVersion: &outcome.RejectedError{Message: testRejection}},
+			},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonUpgradingControlPlane,
+			wantDrained:   []string{cp1Node},
+			wantUpgraded:  []string{cp1IP},
+			wantRecords:   []installRecord{{machine: cp1, bootID: bootID(cp1Node), osVersion: testTargetVersion}},
+		},
+		{
+			name: "unread control plane is not checked",
+			talos: &fakeTalos{
+				nodes:     onOldVersion(),
+				nodeErrs:  map[string]error{cp1IP: &outcome.RetryError{Message: "unreachable", RetryAfter: time.Second}},
+				checkErrs: map[string]error{"": &outcome.RejectedError{Message: testRejection}},
+			},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: time.Second},
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonNodeUnreachable,
+		},
+		{
+			name: "upgrade check error is returned before draining",
+			talos: &fakeTalos{
+				nodes:     onOldVersion(),
+				checkErrs: map[string]error{oldTalosVersion: errBoom},
+			},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonTransientError,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1667,5 +1758,39 @@ func TestEnsureOSVersionAsksFactoryOnlyWhenInstalling(t *testing.T) {
 				t.Errorf("rebooted = %v, want %v", talos.rebooted, tt.wantRebooted)
 			}
 		})
+	}
+}
+
+func TestEnsureOSVersionChecksUpgradeWithDeclaredKubernetesVersion(t *testing.T) {
+	t.Parallel()
+
+	cluster := testCluster()
+	cluster.Spec.Version = testKubernetesVersion
+	talos := &fakeTalos{nodes: map[string]NodeInfo{
+		cp0IP: running(cp0Node, testTargetVersion),
+		cp1IP: running(cp1Node, oldTalosVersion),
+		cp2IP: running(cp2Node, oldTalosVersion),
+	}}
+	r := &KubernetesClusterReconciler{
+		Client:       testClient(t, interceptor.Funcs{}, controlPlanes()...),
+		Talos:        talos,
+		ImageFactory: &fakeImageFactory{schematicID: testSchematicID},
+		Workload:     &fakeWorkload{},
+	}
+	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []upgradeCheck{
+		{nodeVersion: oldTalosVersion, targetVersion: testTargetVersion, kubernetesVersion: testKubernetesVersion},
+		{nodeVersion: oldTalosVersion, targetVersion: testTargetVersion, kubernetesVersion: testKubernetesVersion},
+	}
+	if !slices.Equal(talos.checked, want) {
+		t.Errorf("checked = %+v, want %+v", talos.checked, want)
 	}
 }

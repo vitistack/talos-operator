@@ -30,6 +30,12 @@ type TalosUpgrader interface {
 	// EtcdHealth reports the etcd cluster's members and alarms as the node
 	// sees them.
 	EtcdHealth(ctx context.Context, talosconfig []byte, nodeIP string) (EtcdHealth, error)
+
+	// CheckUpgrade returns *outcome.RejectedError when Talos does not support
+	// moving a node from nodeVersion to targetVersion, or targetVersion does
+	// not support kubernetesVersion. An empty kubernetesVersion is not
+	// checked. It asks no node.
+	CheckUpgrade(nodeVersion, targetVersion, kubernetesVersion string) error
 }
 
 // ImageFactory resolves the schematic of a Talos installer image.

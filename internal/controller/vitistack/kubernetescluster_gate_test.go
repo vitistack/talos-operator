@@ -8,10 +8,13 @@ import (
 	"time"
 
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
+	"github.com/vitistack/talos-operator/internal/controller/outcome"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 func TestReconcileSkipsClustersOfOtherProviders(t *testing.T) {
@@ -239,5 +242,54 @@ func TestReconcileDeletionRemovesOnlyOurFinalizer(t *testing.T) {
 	}
 	if want := []string{v1Finalizer}; !slices.Equal(got.Finalizers, want) {
 		t.Errorf("finalizers = %v, want %v", got.Finalizers, want)
+	}
+}
+
+func TestReconcileStopsAfterFatalErrorUntilSpecChanges(t *testing.T) {
+	t.Parallel()
+
+	cluster := testCluster()
+	cluster.Finalizers = []string{finalizerName}
+	cluster.Spec.OSVersion = testTargetVersion
+	c := testClient(t, interceptor.Funcs{}, append(controlPlanes(), cluster)...)
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}
+
+	if _, err := r.Reconcile(testCtx(t), req); !errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("first pass err = %v, want a terminal error", err)
+	}
+	if res, err := r.Reconcile(testCtx(t), req); err != nil || res != (ctrl.Result{}) {
+		t.Fatalf("pass at the same generation result = %+v, err = %v, want no requeue or error", res, err)
+	}
+	if len(talos.checked) != 1 {
+		t.Fatalf("checked %d upgrades, want 1: a pass at the fatal generation must not look at nodes", len(talos.checked))
+	}
+
+	// The user fixes the spec; the API server bumps the generation.
+	talos.checkErrs = nil
+	var got vitistackv1alpha3.KubernetesCluster
+	if err := c.Get(testCtx(t), req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	got.Generation++
+	if err := c.Update(testCtx(t), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.Reconcile(testCtx(t), req); err != nil {
+		t.Fatalf("pass at a new generation err = %v, want nil", err)
+	}
+	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {
+		t.Errorf("upgraded = %v, want %v", talos.upgraded, want)
+	}
+	if err := c.Get(testCtx(t), req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	if cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady); cond != nil {
+		t.Errorf("condition %s = %+v, want it removed at the new generation", conditionReady, cond)
 	}
 }

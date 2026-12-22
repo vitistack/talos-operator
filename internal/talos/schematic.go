@@ -38,6 +38,8 @@ func (c *Client) SchematicID(ctx context.Context, factory string, extensions []s
 	if err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.cfg.RPCTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+factory+"/schematics", bytes.NewReader(body))
 	if err != nil {
 		return "", &outcome.RejectedError{Message: "Image factory address is invalid", Err: err}

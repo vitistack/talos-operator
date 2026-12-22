@@ -174,8 +174,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	if kubernetesCluster.Spec.Paused {
-		logger.Debug("Skipped paused KubernetesCluster")
+	if halted(ctx, &kubernetesCluster, statusPatch) {
 		return ctrl.Result{}, nil
 	}
 
@@ -185,6 +184,22 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 	return r.ensureOSVersion(ctx, &kubernetesCluster, statusPatch, targetVersion)
+}
+
+// halted reports whether the pass leaves the cluster alone: it is paused, or
+// a fatal error stopped it at its current generation. Deletion and handback
+// run before this and are never halted.
+func halted(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster, statusPatch *kcStatusPatch) bool {
+	logger := logr.FromContextAsSlogLogger(ctx)
+	if kubernetesCluster.Spec.Paused {
+		logger.Debug("Skipped paused KubernetesCluster")
+		return true
+	}
+	if stoppedByFatalError(statusPatch, kubernetesCluster.Generation) {
+		logger.Debug("Skipped KubernetesCluster that failed at this generation")
+		return true
+	}
+	return false
 }
 
 // managesCluster reports whether v2 acts on the cluster: it is annotated as

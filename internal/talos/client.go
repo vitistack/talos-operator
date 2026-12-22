@@ -16,14 +16,14 @@ import (
 
 // Config holds the operator-wide settings for talking to Talos nodes.
 type Config struct {
-	// RPCTimeout bounds every call except Upgrade.
+	// RPCTimeout bounds every call except Upgrade, image factory requests
+	// included.
 	RPCTimeout time.Duration
 	// InstallTimeout bounds Upgrade, which pulls the installer and installs it.
 	InstallTimeout time.Duration
 	// RetryAfter is how long to wait before trying an unreachable node again.
 	RetryAfter time.Duration
-	// HTTPClient talks to the image factory. Its Timeout bounds each request;
-	// nil means http.DefaultClient.
+	// HTTPClient talks to the image factory; nil means http.DefaultClient.
 	HTTPClient *http.Client
 }
 

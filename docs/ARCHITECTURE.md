@@ -210,6 +210,13 @@ is back. Nodes older than Talos 1.13 are rejected; there is no fallback to the
 legacy upgrade API, whose drain, reboot, and etcd lock would conflict with
 these steps.
 
+- Before the next node is drained, every control plane not on the target is checked against
+  the support matrix of our Talos machinery (`TalosUpgrader.CheckUpgrade`):
+  the upgrade path, including downgrades Talos allows, and `spec.version`
+  against the target. A refusal is `FatalError`; a node already installed is still rebooted
+  and uncordoned (ADR 0027).
+- After a `FatalError` passes stop until the generation changes; pausing
+  and unpausing the cluster retries (ADR 0027).
 - The install pass records the node's boot ID in the install record and a
   later pass reboots, so the record is stored before the node goes down.
   Until the boot ID changes the node is still going down, even if it reports

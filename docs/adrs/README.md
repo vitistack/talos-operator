@@ -39,3 +39,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0024](0024-template-edits-apply-on-upgrade.md) | Bootstrap template edits apply with the next upgrade |
 | [0025](0025-worker-bootstrap-rendering.md) | Worker bootstrap data is rendered from the TalosConfig and observed inputs |
 | [0026](0026-worker-node-annotations.md) | Worker Nodes carry four vitistack annotations under the v1 keys |
+| [0027](0027-upgrade-guards.md) | Talos machinery decides upgrade paths; a fatal error holds until the spec changes |

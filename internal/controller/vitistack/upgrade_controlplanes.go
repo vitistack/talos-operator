@@ -100,12 +100,19 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 		return false, res, err
 	case reportUpgraded:
 		return true, ctrl.Result{}, nil
-	case rebootInstalled, installTargetVersion:
-		// Both take a node down, so etcd decides first.
+	case rebootInstalled:
+		// The install is staged; finish it whatever Talos would allow now.
+	case installTargetVersion:
+		// Refuse before draining another node, so a rollout that cannot
+		// finish never starts and an upgraded node is still uncordoned.
+		if err := r.checkUpgrades(nodes, targetVersion, kubernetesCluster.Spec.Version); err != nil {
+			return false, ctrl.Result{}, err
+		}
 	default:
 		return false, ctrl.Result{}, fmt.Errorf("unknown control plane action %d", step.action)
 	}
 
+	// Both remaining actions take a node down, so etcd decides first.
 	problem, err := r.etcdBlocker(ctx, creds.talosconfig, nodes)
 	if err != nil {
 		return false, ctrl.Result{}, err
