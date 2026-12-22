@@ -164,7 +164,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(workload.uncordoned).To(Equal([]string{cp0Node, cp1Node, cp2Node}))
 	})
 
-	It("stops after a fatal error until the cluster is paused and unpaused", func() {
+	It("stops after a refused upgrade until the cluster is paused and unpaused", func() {
 		ns := envtestNamespace()
 		cluster := envtestCluster(ns.Name)
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
@@ -197,6 +197,35 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(talos.upgraded).To(Equal([]string{cp0IP}))
 		var got vitistackv1alpha3.KubernetesCluster
 		Expect(k8sClient.Get(ctx, req.NamespacedName, &got)).To(Succeed())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, conditionReady)).To(BeNil())
+	})
+
+	It("retries a rejection at the same generation and clears it once past", func() {
+		ns := envtestNamespace()
+		cluster := envtestCluster(ns.Name)
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+		envtestControlPlanes(cluster)
+
+		talos := &fakeTalos{nodes: onOldVersion(), nodeErr: &outcome.RejectedError{Message: "Talos node rejected the credentials"}}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
+		req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}
+
+		_, err := r.Reconcile(ctx, req)
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeFalse(), "err = %v", err)
+		var got vitistackv1alpha3.KubernetesCluster
+		Expect(k8sClient.Get(ctx, req.NamespacedName, &got)).To(Succeed())
+		generation := got.Generation
+		Expect(meta.FindStatusCondition(got.Status.Conditions, conditionReady)).To(HaveField("Reason", conditionReadyReasonError))
+
+		// The credentials are fixed outside the spec.
+		talos.nodeErr = nil
+		_, err = r.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(talos.upgraded).To(Equal([]string{cp0IP}))
+		Expect(k8sClient.Get(ctx, req.NamespacedName, &got)).To(Succeed())
+		Expect(got.Generation).To(Equal(generation))
 		Expect(meta.FindStatusCondition(got.Status.Conditions, conditionReady)).To(BeNil())
 	})
 })

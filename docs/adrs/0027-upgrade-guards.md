@@ -1,18 +1,20 @@
-# 0027: Talos machinery decides upgrade paths; a fatal error holds until the spec changes
+# 0027: Talos machinery decides upgrade paths; only a refused spec halts
 
 Accepted, 2026-12.
 
 **Context:** A target the operator cannot finish (skipped minors, a version
 newer than our machinery, a Kubernetes version the target does not support)
 used to be found only by Talos, after the first control plane was drained.
-After a `FatalError` every watch event re-ran the pass.
+Other fatal errors (credentials, a node's state) are fixed outside the spec.
 
 **Decision:** Before the next control plane is drained, every control plane
-not on the target is checked with `TalosUpgrader.CheckUpgrade`, which applies machinery's
-`compatibility` rules (`UpgradeableFrom`, `SupportedWith` for `spec.version`).
-Downgrades are allowed exactly where Talos allows them. A refusal is
-`FatalError`; a node already installed is still rebooted and uncordoned. A pass stops while `Ready=False/Error` carries
-the current generation; a newer generation removes it.
+not on the target is checked with `TalosUpgrader.CheckUpgrade` (machinery's
+`UpgradeableFrom`, and `SupportedWith` for `spec.version`). Downgrades are
+allowed where Talos allows them. A refusal or a rollback sets
+`Ready=False/UpgradeRefused`, is terminal, and halts passes at that
+generation; an installed node is still rebooted and uncordoned. Other
+`RejectedError`s set `Ready=False/Error` and retry with backoff; a later
+pass removes a stale one.
 
-**Consequences:** New Talos minors need a machinery bump first. Retrying
-without a spec change means pausing and unpausing the cluster.
+**Consequences:** New Talos minors need a machinery bump first. Retrying a
+refusal without a spec change means pausing and unpausing.

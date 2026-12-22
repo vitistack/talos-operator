@@ -98,8 +98,10 @@ For the reconciler as built today, each return branch has a case:
   paused: no external call
 - empty target version: no-op
 - credentials Secret missing (wait) or unreadable (error)
-- `*RetryError` -> `RequeueAfter`, nil error; `*RejectedError` -> `FatalError`
-  + terminal error; plain error -> `TransientError` + error
+- `*RetryError` -> `RequeueAfter`, nil error; `*RejectedError` ->
+  `Ready=False/Error` + error (retried); refusal -> `UpgradeRefused` +
+  terminal error, halted at that generation; plain error -> `TransientError`
+  + error
 - status apply conflict -> `RequeueAfter: requeueStatusConflict`
 - each phase's waits, gates, and actions; for upgrades: at most one node
   changes per pass, the etcd and readiness gates block, and the upgrade

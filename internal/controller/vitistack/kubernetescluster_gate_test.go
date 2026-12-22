@@ -245,7 +245,7 @@ func TestReconcileDeletionRemovesOnlyOurFinalizer(t *testing.T) {
 	}
 }
 
-func TestReconcileStopsAfterFatalErrorUntilSpecChanges(t *testing.T) {
+func TestReconcileStopsAfterRefusalUntilSpecChanges(t *testing.T) {
 	t.Parallel()
 
 	cluster := testCluster()
@@ -291,5 +291,48 @@ func TestReconcileStopsAfterFatalErrorUntilSpecChanges(t *testing.T) {
 	}
 	if cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady); cond != nil {
 		t.Errorf("condition %s = %+v, want it removed at the new generation", conditionReady, cond)
+	}
+}
+
+// A rejection that a fix outside the spec can clear, such as rotated
+// credentials, is retried at the same generation, and the next pass that
+// gets past it drops the fatal condition.
+func TestReconcileRetriesRejectionAtTheSameGeneration(t *testing.T) {
+	t.Parallel()
+
+	cluster := testCluster()
+	cluster.Finalizers = []string{finalizerName}
+	cluster.Spec.OSVersion = testTargetVersion
+	c := testClient(t, interceptor.Funcs{}, append(controlPlanes(), cluster)...)
+	talos := &fakeTalos{nodes: onOldVersion(), nodeErr: &outcome.RejectedError{Message: "Talos node rejected the credentials"}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}
+
+	_, err := r.Reconcile(testCtx(t), req)
+	if err == nil || errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("first pass err = %v, want a non-terminal error so it is retried with backoff", err)
+	}
+	var got vitistackv1alpha3.KubernetesCluster
+	if err := c.Get(testCtx(t), req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	if cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady); cond == nil || cond.Reason != conditionReadyReasonError {
+		t.Fatalf("condition %s = %+v, want reason %s", conditionReady, cond, conditionReadyReasonError)
+	}
+
+	// The credentials are fixed; the spec is not touched.
+	talos.nodeErr = nil
+
+	if _, err := r.Reconcile(testCtx(t), req); err != nil {
+		t.Fatalf("pass after the fix err = %v, want nil", err)
+	}
+	if want := []string{cp0IP}; !slices.Equal(talos.upgraded, want) {
+		t.Errorf("upgraded = %v, want %v", talos.upgraded, want)
+	}
+	if err := c.Get(testCtx(t), req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	if cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady); cond != nil {
+		t.Errorf("condition %s = %+v, want it removed once a pass gets past the rejection", conditionReady, cond)
 	}
 }

@@ -123,7 +123,7 @@ don't invent synonyms; if a concept is missing, add it here in the same change.
 | upgrade | The whole in-place sequence for a control plane: drain, install, reboot, uncordon | `ensureControlPlaneOSVersion` |
 | install record | The boot ID and version of an install that hasn't booted yet, in the Machine's `TalosConfig.status.install` (ADR 0022) | `controlPlaneNode.install`, `applyInstall` |
 | boot ID | Changes on every boot; tells "still going down" from "booted again" | `NodeInfo.BootID` |
-| rollback | A node booted a version other than the one installed | `RejectedError`, `FatalError` |
+| rollback | A node booted a version other than the one installed | `refusedError`, `UpgradeRefused` |
 | replace | Worker update that needs new Machines: a new MachineSet is scaled up, and once its Machines are ready the old one is drained and scaled down | planned |
 | in place | Update that keeps the Machines. Always for control planes; for a worker pool only with `strategy.type: InPlace`, which needs `InPlaceUpdates=True` on the class | |
 | drain, cordon, uncordon | Kubernetes Node operations through `WorkloadClient`, respecting PDBs | `Drain`, `Uncordon` |
@@ -213,18 +213,22 @@ these steps.
 - Before the next node is drained, every control plane not on the target is checked against
   the support matrix of our Talos machinery (`TalosUpgrader.CheckUpgrade`):
   the upgrade path, including downgrades Talos allows, and `spec.version`
-  against the target. A refusal is `FatalError`; a node already installed is still rebooted
-  and uncordoned (ADR 0027).
-- After a `FatalError` passes stop until the generation changes; pausing
-  and unpausing the cluster retries (ADR 0027).
+  against the target. A refusal sets `Ready=False/UpgradeRefused`; a node
+  already installed is still rebooted and uncordoned (ADR 0027).
+- A refusal or a rollback halts passes until the generation changes; pausing
+  and unpausing the cluster retries. Any other `RejectedError` (credentials,
+  a node's state) sets `Ready=False/Error` and is retried with exponential
+  backoff, since a fix outside the spec clears it; the next pass that gets
+  past it removes the condition (ADR 0027).
 - The install pass records the node's boot ID in the install record and a
   later pass reboots, so the record is stored before the node goes down.
   Until the boot ID changes the node is still going down, even if it reports
   running and ready. A new boot on any other version than the one installed
-  means Talos rolled back: `FatalError`, and the node stays cordoned.
+  means Talos rolled back: `UpgradeRefused`, and the node stays cordoned.
 - The install record is the Machine's `TalosConfig.status.install`, written
   by the cluster provider under its own field manager (ADR 0022); at most one
-  per cluster, a second one is a `FatalError`. A control plane without a
+  per cluster; a second one sets `Ready=False/Error` and is retried with
+  backoff. A control plane without a
   `TalosConfig` blocks the upgrade (`WaitingForTalosConfig`). Only in-place
   upgrades need the record; replaced Machines never get one. When
   `spec.osVersion` changes mid-upgrade, the node with a record is installed

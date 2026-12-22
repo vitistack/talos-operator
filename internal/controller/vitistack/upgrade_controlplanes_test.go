@@ -36,8 +36,10 @@ func TestEnsureOSVersion(t *testing.T) {
 		objs     []client.Object
 		funcs    interceptor.Funcs
 
-		wantResult     ctrl.Result
-		wantErr        error
+		wantResult ctrl.Result
+		wantErr    error
+		// wantTerminal is whether err stops retries (a refused spec).
+		wantTerminal   bool
 		wantCondition  string
 		wantReason     string
 		wantDrained    []string
@@ -322,9 +324,10 @@ func TestEnsureOSVersion(t *testing.T) {
 			}},
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
+			wantTerminal:  true,
 			wantCondition: conditionReady,
-			wantReason:    conditionReadyReasonError,
+			wantReason:    reasonUpgradeRefused,
 			wantRecords:   []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 		},
 		{
@@ -550,7 +553,7 @@ func TestEnsureOSVersion(t *testing.T) {
 			name:          "node rejected is fatal",
 			talos:         &fakeTalos{nodeErr: &outcome.RejectedError{Message: "Unsupported Talos version"}},
 			objs:          controlPlanes(),
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 		},
@@ -627,7 +630,7 @@ func TestEnsureOSVersion(t *testing.T) {
 			}},
 			workload:      &fakeWorkload{drainErr: &outcome.RejectedError{Message: "Node cp-0 does not exist"}},
 			objs:          controlPlanes(),
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 			wantDrained:   []string{cp0Node},
@@ -677,7 +680,7 @@ func TestEnsureOSVersion(t *testing.T) {
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
 			wantRecords:   []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 			wantForfeited: []string{cp0IP},
@@ -732,7 +735,7 @@ func TestEnsureOSVersion(t *testing.T) {
 			objs:          controlPlanes(),
 			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
 			wantRecords:   []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 			wantForfeited: []string{cp0IP},
@@ -827,7 +830,7 @@ func TestEnsureOSVersion(t *testing.T) {
 			records:       []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 			wantRecords:   []installRecord{{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion}},
 			objs:          controlPlanes(),
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 		},
@@ -874,7 +877,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				upgradeErr: &outcome.RejectedError{Message: "Talos is not installed"},
 			},
 			objs:          controlPlanes(),
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 			wantDrained:   []string{cp0Node},
@@ -920,7 +923,7 @@ func TestEnsureOSVersion(t *testing.T) {
 			}},
 			factory:       &fakeImageFactory{err: &outcome.RejectedError{Message: "Image factory rejected the schematic"}},
 			objs:          controlPlanes(),
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 			wantDrained:   []string{cp0Node},
@@ -1025,7 +1028,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				{machine: cp0, bootID: previousBootID, osVersion: testTargetVersion},
 				{machine: cp1, bootID: previousBootID, osVersion: testTargetVersion},
 			},
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
 			wantCondition: conditionReady,
 			wantReason:    conditionReadyReasonError,
 			wantRecords: []installRecord{
@@ -1040,9 +1043,10 @@ func TestEnsureOSVersion(t *testing.T) {
 				checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
 			},
 			objs:          controlPlanes(),
-			wantErr:       reconcile.TerminalError(nil),
+			wantErr:       errAny,
+			wantTerminal:  true,
 			wantCondition: conditionReady,
-			wantReason:    conditionReadyReasonError,
+			wantReason:    reasonUpgradeRefused,
 		},
 		{
 			// The guard keeps the rollout from going on, not from giving a
@@ -1145,6 +1149,9 @@ func TestEnsureOSVersion(t *testing.T) {
 				}
 			} else if !errors.Is(err, tt.wantErr) {
 				t.Errorf("err = %v, want %v", err, tt.wantErr)
+			}
+			if terminal := errors.Is(err, reconcile.TerminalError(nil)); terminal != tt.wantTerminal {
+				t.Errorf("err = %v, terminal %t, want %t", err, terminal, tt.wantTerminal)
 			}
 			if res != tt.wantResult {
 				t.Errorf("result = %+v, want %+v", res, tt.wantResult)
@@ -1456,7 +1463,7 @@ func TestNextControlPlaneStep(t *testing.T) {
 		node(cp1, cp1IP, running(cp1Node, testTargetVersion)),
 		node(cp2, cp2IP, running(cp2Node, testTargetVersion)),
 	}
-	rollback := &outcome.RejectedError{Message: "Control plane node " + cp0 + " booted Talos " + oldTalosVersion + " instead of " + testTargetVersion + "; Talos rolled back the upgrade"}
+	rollback := &refusedError{Message: "Control plane node " + cp0 + " booted Talos " + oldTalosVersion + " instead of " + testTargetVersion + "; Talos rolled back the upgrade"}
 	// installedOn is the install recorded for the first node.
 	installedOn := func(boot, version string) *talosv1alpha3.InstallStatus {
 		return &talosv1alpha3.InstallStatus{BootID: boot, OSVersion: version}

@@ -187,7 +187,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 }
 
 // halted reports whether the pass leaves the cluster alone: it is paused, or
-// a fatal error stopped it at its current generation. Deletion and handback
+// Talos refused the upgrade its current generation asks for. Deletion and handback
 // run before this and are never halted.
 func halted(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster, statusPatch *kcStatusPatch) bool {
 	logger := logr.FromContextAsSlogLogger(ctx)
@@ -195,8 +195,8 @@ func halted(ctx context.Context, kubernetesCluster *vitistackv1alpha3.Kubernetes
 		logger.Debug("Skipped paused KubernetesCluster")
 		return true
 	}
-	if stoppedByFatalError(statusPatch, kubernetesCluster.Generation) {
-		logger.Debug("Skipped KubernetesCluster that failed at this generation")
+	if stoppedByRefusal(statusPatch, kubernetesCluster.Generation) {
+		logger.Debug("Skipped KubernetesCluster whose upgrade was refused at this generation")
 		return true
 	}
 	return false

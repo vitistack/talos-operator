@@ -10,7 +10,6 @@ import (
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	talosv1alpha3ac "github.com/vitistack/talos-operator/api/talos/v1alpha3/applyconfiguration/talos/v1alpha3"
-	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -278,7 +277,7 @@ func controlPlaneBlocker(n controlPlaneNode, targetVersion string) (controlPlane
 	case n.install != nil && n.info.BootID == n.install.BootID && n.info.State != NodeStateRunning:
 		return controlPlaneStep{action: waitForControlPlanes, reason: reasonRebootingNode, message: "Waiting for control plane node " + n.name + " to reboot"}, true
 	case rolledBack(n, targetVersion):
-		return controlPlaneStep{action: reportError, err: &outcome.RejectedError{
+		return controlPlaneStep{action: reportError, err: &refusedError{
 			Message: "Control plane node " + n.name + " booted Talos " + n.info.OSVersion + " instead of " + targetVersion + "; Talos rolled back the upgrade",
 		}}, true
 	case n.info.State != NodeStateRunning || !n.info.Ready:

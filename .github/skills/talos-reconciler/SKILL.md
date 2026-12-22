@@ -36,9 +36,9 @@ rather than a copy here.
 6. Deletion timestamp set: our finalizer absent -> return; else
    `handleDeletion`.
 7. `finalizers.Add`: return if it errored or added the finalizer.
-8. `halted`: `spec.paused`, or `Ready=False/Error` at the current generation
-   (ADR 0027) -> return; deletion and handback above still run. A fatal
-   condition from an older generation is removed. Empty `spec.osVersion` ->
+8. `halted`: `spec.paused`, or `Ready=False/UpgradeRefused` at the current
+   generation (ADR 0027) -> return; deletion and handback above still run.
+   Any other `Ready=False` is removed; a pass that fails again sets it anew. Empty `spec.osVersion` ->
    return.
 9. `ensureOSVersion`: read the credentials Secrets, then the phase
    `ensureControlPlaneOSVersion`, then set `Upgrading` False with reason
@@ -76,11 +76,16 @@ if err != nil {
 ```
 
 The phase boundary passes the error to `errorResult`, the only place that
-checks for `*RetryError` and `*RejectedError`. Never match error strings or
-gRPC status codes in the reconciler.
+checks for `*refusedError`, `*RetryError` and `*RejectedError`. Never match
+error strings or gRPC status codes in the reconciler.
 
-- `*RejectedError` -> `FatalError` condition (message from `e.Message`),
-  `return ctrl.Result{}, reconcile.TerminalError(err)`.
+- `*refusedError` (the spec's target is refused or rolled back) ->
+  `Ready=False/UpgradeRefused` (message from `e.Message`),
+  `return ctrl.Result{}, reconcile.TerminalError(err)`; `halted` skips passes
+  at that generation (ADR 0027).
+- `*RejectedError` -> `Ready=False/Error` (message from `e.Message`),
+  `return ctrl.Result{}, err`: a fix outside the spec (credentials, node
+  state) clears it, so it retries with backoff.
 - `*RetryError` -> `step.Reason` with `e.Message`,
   `return ctrl.Result{RequeueAfter: e.RetryAfter}, nil`.
 - other `error` -> `TransientError` condition with `step.Message` (never
@@ -102,8 +107,8 @@ inside `internal/talos` or `internal/workload`.
 - `ctrl.Result{RequeueAfter: d}, nil`: waiting on async external progress (VM
   booting, node rebooting, etcd quorum forming, upgrade settling). `d` comes
   from `*RetryError.RetryAfter` or a named constant. No magic durations.
-- `ctrl.Result{}, reconcile.TerminalError(err)`: retrying cannot help;
-  `FatalError` condition is already set.
+- `ctrl.Result{}, reconcile.TerminalError(err)`: retrying the same spec
+  cannot help; `UpgradeRefused` is already set.
 - `ctrl.Result{}, nil`: converged. Nothing polls at rest; watches and the
   manager's `SyncPeriod` bring the next pass.
 

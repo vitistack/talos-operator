@@ -132,7 +132,7 @@ for the external `KubernetesCluster` type; acts only on our classes.
 
 ## Correctness
 
-- [x] Stop retrying a fatal error until the spec generation changes (ADR 0027).
+- [x] Stop retrying a refused upgrade or a rollback until the spec generation changes; retry other fatal errors with backoff (ADR 0027).
 - [x] Refuse a downgrade Talos does not support; allow the ones it does (ADR 0027).
 - [x] Check the target version against the Talos and Kubernetes support matrix (ADR 0027).
 - [x] Reject a target version newer than the Talos machinery library knows (ADR 0027).

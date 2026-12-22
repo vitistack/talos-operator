@@ -22,9 +22,9 @@ func (e *RetryError) Error() string {
 
 func (e *RetryError) Unwrap() error { return e.Err }
 
-// RejectedError means retrying cannot help, e.g. an invalid config or an
-// unsupported version. The reconciler sets FatalError and stops until the spec
-// changes.
+// RejectedError means the request is wrong as sent and needs a human, e.g.
+// an invalid config, rejected credentials, or an unsupported version.
+// Retrying the same call without a fix cannot help.
 type RejectedError struct {
 	// Message is safe to show in status conditions.
 	Message string
