@@ -126,6 +126,7 @@ suite setup is in `suite_test.go`.
 
 Required specs: status written on a real API server; handback to v1 and
 deletion; each rolling upgrade (control planes, workers) from start to
-finish, including the status fields we own. A manager-driven spec (watches,
-`startManager`, concurrency-safe fakes) comes with the first phase that
-depends on a watch.
+finish, including the status fields we own. A phase that depends on a watch
+gets a manager-driven spec: `startManager` in `suite_test.go` runs the
+reconciler in a manager, and concurrency-safe fakes live in `fakes_test.go`
+(see the "TalosConfig Controller in a manager" spec).

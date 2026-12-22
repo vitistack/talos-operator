@@ -38,3 +38,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0023](0023-nodepool-rollout-strategy.md) | Workers roll out through NodePool and MachineSet, by the pool's strategy |
 | [0024](0024-template-edits-apply-on-upgrade.md) | Bootstrap template edits apply with the next upgrade |
 | [0025](0025-worker-bootstrap-rendering.md) | Worker bootstrap data is rendered from the TalosConfig and observed inputs |
+| [0026](0026-worker-node-annotations.md) | Worker Nodes carry four vitistack annotations under the v1 keys |

@@ -23,6 +23,7 @@ import (
 const (
 	testAlias = "net0"
 	rotateArg = "true"
+	testPool  = "workers"
 	// allVersions matches every supported OS version.
 	allVersions = ">=1.12.0"
 )
@@ -63,7 +64,8 @@ func testIntent(osVersion string) talosctrl.MachineIntent {
 		HostDNS:          &talosv1alpha3.HostDNS{Enabled: true, ForwardKubeDNSToHost: true},
 		KubeletExtraArgs: map[string]string{"rotate-server-certificates": rotateArg},
 		KernelModules:    []string{"nvidia"},
-		NodeLabels:       map[string]string{"pool": "workers"},
+		NodeLabels:       map[string]string{"pool": testPool},
+		NodeAnnotations:  map[string]string{"vitistack.io/nodepool": testPool},
 		NodeTaints:       []corev1.Taint{{Key: "gpu", Value: "true", Effect: corev1.TaintEffectNoSchedule}, {Key: "dedicated", Effect: corev1.TaintEffectNoExecute}},
 		Discovery:        new(false),
 	}
@@ -174,8 +176,11 @@ func checkNetwork(t *testing.T, cfg config.Provider) {
 func checkKubernetes(t *testing.T, cfg config.Provider) {
 	t.Helper()
 	node := cfg.K8sNodeConfig()
-	if got := node.Labels()["pool"]; got != "workers" {
+	if got := node.Labels()["pool"]; got != testPool {
 		t.Errorf("label pool = %q", got)
+	}
+	if got := node.Annotations()["vitistack.io/nodepool"]; got != testPool {
+		t.Errorf("annotation vitistack.io/nodepool = %q", got)
 	}
 	taints := node.Taints()
 	if taints["gpu"] != "true:NoSchedule" || taints["dedicated"] != "NoExecute" {

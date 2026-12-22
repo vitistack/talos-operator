@@ -82,8 +82,10 @@ Talos bootstrap provider (in talos-operator):
 - [x] Render a worker `TalosConfig` into its `<name>-bootstrap` Secret once per generation, waiting for its inputs (`TalosConfigReconciler`, ADR 0025).
 - [ ] Render control-plane `TalosConfig`s (the cluster provider bootstraps clusters).
 - [ ] Set `Applied` once in-place updates apply configs to running nodes.
-- [ ] Write the inputs nothing writes yet: `KubernetesCluster.status.endpoint`, the `<cluster>-talos-secrets` bundle, `Machine.status.hardware` (machine provider).
-- [ ] Watch the inputs (Machine, NetworkConfiguration, KubernetesCluster) instead of polling every 15 s while waiting.
+- [x] Watch the inputs (Machine, NetworkConfiguration, KubernetesCluster); only the class, `TalosClusterConfig` and Secrets (not cached) are polled every 15 s while waiting.
+- [x] Annotate worker Nodes with cluster, Machine, machine class and pool (ADR 0026).
+- [ ] Write `KubernetesCluster.status.endpoint` and the `<cluster>-talos-secrets` bundle (cluster-create and migration milestones).
+- [ ] Fill `Machine.status.hardware` (interfaces, disks) from kubevirt-operator v2: a machine provider contract requirement.
 - [ ] Report `InPlaceUpdates=False` on the classes we serve until in-place worker updates are implemented; workers are replaced by default anyway.
 - [ ] NodePool with `strategy.type: InPlace` whose class no longer reports `InPlaceUpdates=True`: stop with `Progressing=False`.
 - [ ] Make bootstrap configs from the class's current template only when a Machine is created or upgraded; a template edit alone changes nothing.

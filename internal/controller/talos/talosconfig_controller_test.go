@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -59,10 +60,12 @@ var _ = Describe("TalosConfig Controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(config), &got)).To(Succeed())
 		return res, got
 	}
-	expectWaiting := func(reason string) {
+	// expectWaiting runs a pass that waits with reason. Watched inputs don't
+	// requeue; polled ones do.
+	expectWaiting := func(reason string, want ctrl.Result) {
 		GinkgoHelper()
 		res, got := reconcile()
-		Expect(res).To(Equal(ctrl.Result{RequeueAfter: requeueInputWait}))
+		Expect(res).To(Equal(want))
 		ready := meta.FindStatusCondition(got.Status.Conditions, conditionBootstrapReady)
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Reason).To(Equal(reason))
@@ -96,7 +99,7 @@ var _ = Describe("TalosConfig Controller", func() {
 
 	It("waits for each input, then writes the bootstrap data once", func() {
 		By("waiting for the Machine's hardware")
-		expectWaiting(reasonWaitingForMachine)
+		expectWaiting(reasonWaitingForMachine, ctrl.Result{})
 		Expect(k8sClient.Status().Update(ctx, withHardware)).To(Succeed())
 
 		By("waiting for the KubernetesCluster's endpoint")
@@ -105,7 +108,7 @@ var _ = Describe("TalosConfig Controller", func() {
 		cluster.Spec.ClassName = namespace
 		endpoint := cluster.Status.Endpoint
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
-		expectWaiting(reasonWaitingForCluster)
+		expectWaiting(reasonWaitingForCluster, ctrl.Result{})
 		cluster.Status.Endpoint = endpoint
 		Expect(k8sClient.Status().Update(ctx, cluster)).To(Succeed())
 
@@ -114,7 +117,7 @@ var _ = Describe("TalosConfig Controller", func() {
 		class.Name = namespace
 		class.Spec.ClusterProvider.ParametersRef.Name = namespace
 		Expect(k8sClient.Create(ctx, class)).To(Succeed())
-		expectWaiting(reasonWaitingForClusterConfig)
+		expectWaiting(reasonWaitingForClusterConfig, ctrl.Result{RequeueAfter: requeueInputWait})
 		params := clusterConfig()
 		params.Name = namespace
 		Expect(k8sClient.Create(ctx, params)).To(Succeed())
@@ -124,12 +127,12 @@ var _ = Describe("TalosConfig Controller", func() {
 		nc.Namespace = namespace
 		ncStatus := nc.Status
 		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
-		expectWaiting(reasonWaitingForAddress)
+		expectWaiting(reasonWaitingForAddress, ctrl.Result{})
 		nc.Status = ncStatus
 		Expect(k8sClient.Status().Update(ctx, nc)).To(Succeed())
 
 		By("waiting for the cluster's secrets")
-		expectWaiting(reasonWaitingForSecrets)
+		expectWaiting(reasonWaitingForSecrets, ctrl.Result{RequeueAfter: requeueInputWait})
 		secrets := clusterSecrets()
 		secrets.Namespace = namespace
 		Expect(k8sClient.Create(ctx, secrets)).To(Succeed())
@@ -158,7 +161,7 @@ var _ = Describe("TalosConfig Controller", func() {
 		Expect(builder.intent).To(BeNil())
 
 		By("not rendering again when the template it was copied from changes")
-		tmpl := &talosv1alpha3.TalosConfigTemplate{ObjectMeta: metav1.ObjectMeta{Name: namespace}, Spec: config.Spec.Template}
+		tmpl := &talosv1alpha3.TalosConfigTemplate{Name: namespace, Spec: config.Spec.Template}
 		Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, tmpl) })
 		got.Spec.TemplateRef = &talosv1alpha3.TemplateReference{Group: talosv1alpha3.GroupVersion.Group, Kind: "TalosConfigTemplate", Name: tmpl.Name}
@@ -192,6 +195,78 @@ var _ = Describe("TalosConfig Controller", func() {
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(config), &got)).To(Succeed())
 		Expect(got.Status.Install).To(BeNil())
 		Expect(got.Status.DataSecretName).To(Equal(config.Name + "-bootstrap"))
+	})
+})
+
+var _ = Describe("TalosConfig Controller in a manager", func() {
+	// watchTimeout is well below requeueInputWait, so only a watch can start
+	// the pass in time.
+	const watchTimeout = 5 * time.Second
+
+	It("renders as soon as a watched input is ready", func() {
+		ns := &corev1.Namespace{GenerateName: "tc-mgr-"}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		namespace := ns.Name
+		DeferCleanup(func() {
+			_ = k8sClient.Delete(ctx, &vitistackv1alpha3.KubernetesClusterClass{Name: namespace})
+			_ = k8sClient.Delete(ctx, &talosv1alpha3.TalosClusterConfig{Name: namespace})
+		})
+
+		By("creating every input, the watched ones not ready yet")
+		class := clusterClass()
+		class.Name = namespace
+		class.Spec.ClusterProvider.ParametersRef.Name = namespace
+		params := clusterConfig()
+		params.Name = namespace
+		secrets := clusterSecrets()
+		secrets.Namespace = namespace
+		cluster := kubernetesCluster()
+		cluster.Namespace, cluster.Spec.ClassName = namespace, namespace
+		endpoint := cluster.Status.Endpoint
+		nc := networkConfiguration()
+		nc.Namespace = namespace
+		ncStatus := nc.Status
+		m := machine()
+		m.Namespace = namespace
+		hw := m.Status.Hardware
+		for _, obj := range []client.Object{class, params, secrets, cluster, nc, m} {
+			Expect(k8sClient.Create(ctx, obj)).To(Succeed())
+		}
+		config := talosConfig()
+		config.Namespace = namespace
+		config.Generation, config.UID = 0, ""
+		config.OwnerReferences[0].UID = m.UID
+		Expect(k8sClient.Create(ctx, config)).To(Succeed())
+
+		startManager(&TalosConfigReconciler{Builder: &syncBuilder{builder: newFakeBuilder()}})
+		readyReason := func() string {
+			var got talosv1alpha3.TalosConfig
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(config), &got); err != nil {
+				return err.Error()
+			}
+			if c := meta.FindStatusCondition(got.Status.Conditions, conditionBootstrapReady); c != nil {
+				return c.Reason
+			}
+			return ""
+		}
+		Eventually(readyReason, watchTimeout).Should(Equal(reasonWaitingForMachine))
+
+		By("starting a pass when the Machine reports its hardware")
+		m.Status.Hardware = hw
+		Expect(k8sClient.Status().Update(ctx, m)).To(Succeed())
+		Eventually(readyReason, watchTimeout).Should(Equal(reasonWaitingForCluster))
+
+		By("starting a pass when the KubernetesCluster reports its endpoint")
+		cluster.Status.Endpoint = endpoint
+		Expect(k8sClient.Status().Update(ctx, cluster)).To(Succeed())
+		Eventually(readyReason, watchTimeout).Should(Equal(reasonWaitingForAddress))
+
+		By("starting a pass when the NetworkConfiguration reports the address")
+		nc.Status = ncStatus
+		Expect(k8sClient.Status().Update(ctx, nc)).To(Succeed())
+		Eventually(readyReason, watchTimeout).Should(Equal(reasonDataWritten))
+		var data corev1.Secret
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: config.Name + bootstrapSecretSuffix}, &data)).To(Succeed())
 	})
 })
 

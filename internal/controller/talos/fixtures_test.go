@@ -19,14 +19,14 @@ func talosConfig() *talosv1alpha3.TalosConfig {
 	return &talosv1alpha3.TalosConfig{
 		Name: testConfig, Namespace: testNamespace, Generation: 2, UID: "tc-uid",
 		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: vitistackv1alpha3.GroupVersion.String(), Kind: "Machine", Name: testConfig, UID: "m-uid", Controller: new(true),
+			APIVersion: vitistackv1alpha3.GroupVersion.String(), Kind: machineKind, Name: testConfig, UID: "m-uid", Controller: new(true),
 		}},
 		Spec: talosv1alpha3.TalosConfigSpec{
 			ClusterName: testCluster,
 			Role:        talosv1alpha3.RoleWorker,
 			Version:     testKubernetesVersion,
 			OSVersion:   testOSVersion,
-			Labels:      map[string]string{"pool": "workers"},
+			Labels:      map[string]string{"pool": testPool},
 			Taints:      []corev1.Taint{{Key: "gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}},
 			Template: talosv1alpha3.TalosConfigTemplateSpec{
 				Image: talosv1alpha3.InstallerImage{Factory: "factory.example", Platform: testPlatform, Extensions: []string{"siderolabs/iscsi-tools"}},
@@ -38,7 +38,7 @@ func talosConfig() *talosv1alpha3.TalosConfig {
 				},
 				Kubelet: talosv1alpha3.KubeletIntent{ExtraArgs: map[string]string{"rotate-server-certificates": "true"}},
 				MachineClasses: map[string]talosv1alpha3.MachineClassIntent{
-					"gpu-xlarge": {Extensions: []string{"siderolabs/nvidia"}, KernelModules: []string{"nvidia"}},
+					testClass: {Extensions: []string{"siderolabs/nvidia"}, KernelModules: []string{"nvidia"}},
 				},
 				Patches: []talosv1alpha3.VersionedPatch{{OSVersions: ">=1.12.0", Patch: "machine: {}\n"}},
 			},
@@ -49,7 +49,8 @@ func talosConfig() *talosv1alpha3.TalosConfig {
 func machine() *vitistackv1alpha3.Machine {
 	return &vitistackv1alpha3.Machine{
 		Name: testConfig, Namespace: testNamespace, UID: "m-uid",
-		Spec: vitistackv1alpha3.MachineSpec{ClassName: "gpu-xlarge"},
+		Labels: map[string]string{vitistackv1alpha3.PoolLabel: testPool},
+		Spec:   vitistackv1alpha3.MachineSpec{ClassName: testClass},
 		Status: vitistackv1alpha3.MachineStatus{Hardware: &vitistackv1alpha3.Hardware{
 			Interfaces: []vitistackv1alpha3.HardwareInterface{{MAC: testMAC}, {MAC: "52:54:00:00:00:02"}},
 			Disks:      []vitistackv1alpha3.HardwareDisk{{Path: "/dev/vda"}, {Path: "/dev/vdb"}},
@@ -132,7 +133,7 @@ func without(objs []client.Object, drop client.Object) []client.Object {
 func typeName(o client.Object) string {
 	switch o.(type) {
 	case *vitistackv1alpha3.Machine:
-		return "Machine"
+		return machineKind
 	case *vitistackv1alpha3.KubernetesCluster:
 		return "KubernetesCluster"
 	case *vitistackv1alpha3.KubernetesClusterClass:

@@ -59,3 +59,25 @@ strategy checks.
 
 Question: shared code in `vitistack/common` from the start, or write it in
 talos-operator first and lift it later?
+
+## ADR 0025 says the bootstrap provider polls its inputs
+
+ADR 0025's Consequences say nothing watches the inputs, so waits poll every
+15 s. The `TalosConfig` reconciler now watches Machine, NetworkConfiguration
+and KubernetesCluster; only the class, `TalosClusterConfig` and Secrets are
+polled. Accepted ADRs are not rewritten.
+
+Question: supersede 0025 with an ADR on the watches, or allow a one-line fix
+of its Consequences?
+
+## Uncached Secret reads on every input event
+
+Each Machine or KubernetesCluster event starts a pass for every matching
+`TalosConfig`, including ones already rendered. Each pass reads the bootstrap
+Secret straight from the API server, because Secrets are not cached. Machine
+and cluster status change often, so large clusters cause many API reads.
+Untested opinion from the adversary review.
+
+Question: add a predicate (ignore status-only changes we don't read), or
+check "already rendered at this generation" from the `TalosConfig` status
+before reading the Secret?

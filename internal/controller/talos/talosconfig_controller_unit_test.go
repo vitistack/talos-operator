@@ -30,6 +30,8 @@ const (
 	testConfig    = "c1-workers-x7k2p"
 	testCluster   = "c1"
 	testMAC       = "52:54:00:12:34:56"
+	testPool      = "workers"
+	testClass     = "gpu-xlarge"
 
 	testKubernetesVersion = "1.33.2"
 	testOSVersion         = "v1.14.2"
@@ -147,27 +149,27 @@ func TestReconcile(t *testing.T) {
 		{name: "deleting", config: deleting, objs: inputs()},
 
 		{name: "waits for an owning Machine", config: unowned, objs: inputs(),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits for a Machine as controller", config: ownedBySet, objs: inputs(),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits for the Machine", config: talosConfig(), objs: without(inputs(), machine()),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits for the Machine's hardware", config: talosConfig(), objs: replace(inputs(), noHardware),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits for the Machine's disks", config: talosConfig(), objs: replace(inputs(), noDisks),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits while the owning Machine is a newer one of the same name", config: staleOwner, objs: inputs(),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits for the Machine's install disk path", config: talosConfig(), objs: replace(inputs(), noDiskPath),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForMachine},
 		{name: "waits for the API endpoint port", config: talosConfig(), objs: replace(inputs(), noPort),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
 		{name: "waits for the KubernetesCluster", config: talosConfig(), objs: without(inputs(), kubernetesCluster()),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
 		{name: "waits for the API endpoint", config: talosConfig(), objs: replace(inputs(), noEndpoint),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
 		{name: "waits for the API endpoint host", config: talosConfig(), objs: replace(inputs(), noHost),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForCluster},
 		{name: "waits for the class", config: talosConfig(), objs: without(inputs(), clusterClass()),
 			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForClusterConfig},
 		{name: "waits for the class to name a TalosClusterConfig", config: talosConfig(), objs: replace(inputs(), noParameters),
@@ -179,11 +181,11 @@ func TestReconcile(t *testing.T) {
 		{name: "waits for the TalosClusterConfig", config: talosConfig(), objs: without(inputs(), clusterConfig()),
 			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForClusterConfig},
 		{name: "waits for the NetworkConfiguration", config: talosConfig(), objs: without(inputs(), networkConfiguration()),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForAddress},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForAddress},
 		{name: "waits for the primary interface's address", config: talosConfig(), objs: replace(inputs(), noAddress),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForAddress},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForAddress},
 		{name: "waits for the primary interface in the NetworkConfiguration", config: talosConfig(), objs: replace(inputs(), otherMAC),
-			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForAddress},
+			wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForAddress},
 		{name: "waits for the cluster's secrets", config: talosConfig(), objs: without(inputs(), clusterSecrets()),
 			wantResult: ctrl.Result{RequeueAfter: 15 * time.Second}, wantReady: metav1.ConditionFalse, wantReadyReason: reasonWaitingForSecrets},
 		{name: "waits for the secrets bundle", config: talosConfig(), objs: replace(inputs(), noBundleKey),

@@ -3,6 +3,7 @@ package talos
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -111,7 +112,7 @@ func checkIntent(t reporter, intent *MachineIntent) {
 	if intent.KubeletExtraArgs["rotate-server-certificates"] != "true" || !slices.Equal(intent.KernelModules, []string{"nvidia"}) {
 		t.Errorf("kubelet args %v, kernel modules %v, want the template's and machine class's", intent.KubeletExtraArgs, intent.KernelModules)
 	}
-	if intent.NodeLabels["pool"] != "workers" || len(intent.NodeTaints) != 1 || intent.NodeTaints[0].Key != "gpu" {
+	if intent.NodeLabels["pool"] != testPool || len(intent.NodeTaints) != 1 || intent.NodeTaints[0].Key != "gpu" {
 		t.Errorf("labels %v, taints %v, want the TalosConfig's", intent.NodeLabels, intent.NodeTaints)
 	}
 	if intent.Discovery == nil || *intent.Discovery {
@@ -119,6 +120,31 @@ func checkIntent(t reporter, intent *MachineIntent) {
 	}
 	if len(intent.Patches) != 1 {
 		t.Errorf("patches = %v, want the template's", intent.Patches)
+	}
+	checkNodeAnnotations(t, intent.NodeAnnotations)
+}
+
+func checkNodeAnnotations(t reporter, got map[string]string) {
+	t.Helper()
+	want := map[string]string{
+		"vitistack.io/clustername":  testCluster,
+		"vitistack.io/machineid":    testConfig,
+		"vitistack.io/machineclass": testClass,
+		"vitistack.io/nodepool":     testPool,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("node annotations = %v, want %v", got, want)
+	}
+}
+
+func TestNodeAnnotationsWithoutPool(t *testing.T) {
+	t.Parallel()
+	m := machine()
+	m.Labels = nil
+
+	got := nodeAnnotations(testCluster, m)
+	if _, ok := got["vitistack.io/nodepool"]; ok || len(got) != 3 {
+		t.Errorf("nodeAnnotations = %v, want three annotations without a pool", got)
 	}
 }
 

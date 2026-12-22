@@ -139,6 +139,10 @@ inside `internal/talos` or `internal/workload`.
 - `SetupWithManager` configures `For(&KubernetesCluster{})` and `Named(...)`.
   Add `Owns`, predicates, and rate-limiter settings when a phase needs the
   watch, not before.
+- A wait on an input that a watch covers returns `ctrl.Result{}` (the event
+  brings the next pass); a wait on an uncached or unwatched input requeues
+  with a named delay. `TalosConfigReconciler` is the example: `waitFor` vs
+  `pollFor` in `inputs.go`, field indexes and map funcs in `watches.go`.
 - Nothing mutates the reconciler after setup; reconciles run concurrently.
 - RBAC comes from `+kubebuilder:rbac` markers on the reconciler, then
   `make manifests`. Grant only the verbs a phase uses today.

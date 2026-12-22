@@ -27,6 +27,8 @@ import (
 	"github.com/vitistack/common/pkg/operator/statusapply"
 	"github.com/vitistack/common/pkg/operator/tracing"
 	"github.com/vitistack/common/pkg/tracing/vititracer"
+	vitistackv1alpha1 "github.com/vitistack/common/pkg/v1alpha1"
+	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -36,6 +38,7 @@ import (
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	talosv1alpha3ac "github.com/vitistack/talos-operator/api/talos/v1alpha3/applyconfiguration/talos/v1alpha3"
@@ -47,8 +50,8 @@ const (
 	fieldOwner client.FieldOwner = "talos-operator.vitistack.io/bootstrap-controller"
 
 	requeueStatusConflict = 1 * time.Second
-	// requeueInputWait is how long to wait for an input that isn't there yet.
-	// Inputs are not watched.
+	// requeueInputWait is how long to wait for an input that isn't there yet
+	// and isn't watched.
 	requeueInputWait = 15 * time.Second
 
 	// The bootstrap data Secret holds the rendered config in value and the
@@ -219,12 +222,25 @@ func bootstrapDataSecret(config *talosv1alpha3.TalosConfig, name string, data []
 		})
 }
 
-// SetupWithManager sets up the controller with the Manager. Secrets are not
-// cached by the manager, so a deleted bootstrap Secret is noticed on the next
-// pass, not through a watch.
+// SetupWithManager sets up the controller with the Manager. A TalosConfig is
+// reconciled when its Machine, the Machine's NetworkConfiguration, or its
+// KubernetesCluster changes. The class, TalosClusterConfig and Secrets are
+// polled while a TalosConfig waits for them; Secrets are not cached by the
+// manager, so a deleted bootstrap Secret is noticed on the next pass.
 func (r *TalosConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	indexer := mgr.GetFieldIndexer()
+	ctx := context.Background()
+	if err := indexer.IndexField(ctx, &talosv1alpha3.TalosConfig{}, machineOwnerIndex, controllingMachineName); err != nil {
+		return fmt.Errorf("indexing talosconfigs by machine: %w", err)
+	}
+	if err := indexer.IndexField(ctx, &talosv1alpha3.TalosConfig{}, clusterNameIndex, clusterName); err != nil {
+		return fmt.Errorf("indexing talosconfigs by cluster: %w", err)
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&talosv1alpha3.TalosConfig{}).
+		Watches(&vitistackv1alpha3.Machine{}, handler.EnqueueRequestsFromMapFunc(r.configsIndexedBy(machineOwnerIndex))).
+		Watches(&vitistackv1alpha1.NetworkConfiguration{}, handler.EnqueueRequestsFromMapFunc(r.configsIndexedBy(machineOwnerIndex))).
+		Watches(&vitistackv1alpha3.KubernetesCluster{}, handler.EnqueueRequestsFromMapFunc(r.configsIndexedBy(clusterNameIndex))).
 		Named("talos-talosconfig").
 		Complete(r)
 }

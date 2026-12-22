@@ -4,6 +4,8 @@ import (
 	"net"
 	"net/netip"
 
+	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
+
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 )
 
@@ -37,6 +39,7 @@ func machineIntent(config *talosv1alpha3.TalosConfig, in renderInputs) MachineIn
 		KernelModules:     tmpl.MachineClasses[in.machine.Spec.ClassName].KernelModules,
 		NodeLabels:        config.Spec.Labels,
 		NodeTaints:        config.Spec.Taints,
+		NodeAnnotations:   nodeAnnotations(config.Spec.ClusterName, in.machine),
 		Discovery:         in.discovery,
 		Patches:           tmpl.Patches,
 	}
@@ -65,4 +68,18 @@ func installerExtensions(config *talosv1alpha3.TalosConfig, className string) []
 // schematic at the OS version.
 func installerImage(image talosv1alpha3.InstallerImage, schematicID, osVersion string) string {
 	return image.Factory + "/" + image.Platform + "-installer/" + schematicID + ":" + osVersion
+}
+
+// nodeAnnotations are the annotations a worker's Node carries: its cluster,
+// Machine, machine class and, if the Machine has one, pool.
+func nodeAnnotations(cluster string, machine *vitistackv1alpha3.Machine) map[string]string {
+	annotations := map[string]string{
+		vitistackv1alpha3.NodeClusterNameAnnotation:  cluster,
+		vitistackv1alpha3.NodeMachineAnnotation:      machine.Name,
+		vitistackv1alpha3.NodeMachineClassAnnotation: machine.Spec.ClassName,
+	}
+	if pool := machine.Labels[vitistackv1alpha3.PoolLabel]; pool != "" {
+		annotations[vitistackv1alpha3.NodePoolAnnotation] = pool
+	}
+	return annotations
 }

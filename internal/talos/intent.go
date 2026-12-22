@@ -176,8 +176,8 @@ func setV1Alpha1HostDNS(machine *v1alpha1.MachineConfig, hostDNS *talosv1alpha3.
 	}
 }
 
-// setKubernetes sets node labels, taints, and kubelet arguments where the
-// contract keeps them.
+// setKubernetes sets node labels, annotations, taints, and kubelet arguments
+// where the contract keeps them.
 func setKubernetes(g generatedDocs, contract *config.VersionContract, intent talosctrl.MachineIntent) error {
 	taints, err := nodeTaints(intent.NodeTaints)
 	if err != nil {
@@ -185,13 +185,14 @@ func setKubernetes(g generatedDocs, contract *config.VersionContract, intent tal
 	}
 	args := kubeletArgs(intent.KubeletExtraArgs)
 	if !contract.MultidocKubernetesConfigSupported() {
-		setV1Alpha1Kubernetes(g.machine.MachineConfig, intent.NodeLabels, taints, args)
+		setV1Alpha1Kubernetes(g.machine.MachineConfig, intent, taints, args)
 		return nil
 	}
 	if g.node == nil || g.kubelet == nil {
 		return fmt.Errorf("generated config for contract %s has no KubeNodeConfig or KubeletConfig", contract)
 	}
 	g.node.LabelsConfig = intent.NodeLabels
+	g.node.AnnotationsConfig = intent.NodeAnnotations
 	g.node.TaintsConfig = taints
 	g.kubelet.KubeletArgs = args
 	return nil
@@ -217,12 +218,14 @@ func nodeTaints(taints []corev1.Taint) (map[string]string, error) {
 	return out, nil
 }
 
-// setV1Alpha1Kubernetes sets node labels, taints, and kubelet arguments in
-// the v1alpha1 document, where Talos before 1.14 reads them.
+// setV1Alpha1Kubernetes sets the intent's node labels and annotations, the
+// taints, and the kubelet arguments in the v1alpha1 document, where Talos
+// before 1.14 reads them.
 //
 //nolint:staticcheck // Deprecated in 1.14, the only place for 1.12 and 1.13.
-func setV1Alpha1Kubernetes(machine *v1alpha1.MachineConfig, labels, taints map[string]string, args meta.Args) {
-	machine.MachineNodeLabels = labels
+func setV1Alpha1Kubernetes(machine *v1alpha1.MachineConfig, intent talosctrl.MachineIntent, taints map[string]string, args meta.Args) {
+	machine.MachineNodeLabels = intent.NodeLabels
+	machine.MachineNodeAnnotations = intent.NodeAnnotations
 	machine.MachineNodeTaints = taints
 	if args == nil {
 		return

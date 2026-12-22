@@ -11,7 +11,6 @@ import (
 	vitistackv1alpha3 "github.com/vitistack/common/pkg/v1alpha3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
@@ -50,7 +49,9 @@ type renderInputs struct {
 
 // readInputs reads everything the config is rendered from. An input that
 // isn't there yet is a wait, not an error: the objects come from other
-// controllers and appear in their own time.
+// controllers and appear in their own time. The Machine, KubernetesCluster
+// and NetworkConfiguration are watched; the class, TalosClusterConfig and
+// Secret are polled.
 func (r *TalosConfigReconciler) readInputs(ctx context.Context, config *talosv1alpha3.TalosConfig) (renderInputs, error) {
 	m, err := r.readMachine(ctx, config)
 	if err != nil {
@@ -84,13 +85,13 @@ func (r *TalosConfigReconciler) readInputs(ctx context.Context, config *talosv1a
 // readMachine reads the Machine that controls the TalosConfig. It must have
 // reported the hardware the config is rendered for.
 func (r *TalosConfigReconciler) readMachine(ctx context.Context, config *talosv1alpha3.TalosConfig) (*vitistackv1alpha3.Machine, error) {
-	owner := metav1.GetControllerOfNoCopy(config)
-	if owner == nil || owner.Kind != machineKind || owner.APIVersion != vitistackv1alpha3.GroupVersion.String() {
+	owner := controllingMachine(config)
+	if owner == nil {
 		return nil, waitFor(reasonWaitingForMachine, "Waiting for a Machine to own the TalosConfig")
 	}
 	var m vitistackv1alpha3.Machine
 	if err := r.Get(ctx, client.ObjectKey{Namespace: config.Namespace, Name: owner.Name}, &m); err != nil {
-		return nil, readError(err, reasonWaitingForMachine, "Machine "+owner.Name)
+		return nil, readError(err, waitFor(reasonWaitingForMachine, "Waiting for Machine "+owner.Name), "Machine "+owner.Name)
 	}
 	// A Machine recreated under the same name is not our owner; this
 	// TalosConfig waits for garbage collection instead of rendering for it.
@@ -108,7 +109,7 @@ func (r *TalosConfigReconciler) readMachine(ctx context.Context, config *talosv1
 func (r *TalosConfigReconciler) readCluster(ctx context.Context, config *talosv1alpha3.TalosConfig) (*vitistackv1alpha3.KubernetesCluster, string, error) {
 	var cluster vitistackv1alpha3.KubernetesCluster
 	if err := r.Get(ctx, client.ObjectKey{Namespace: config.Namespace, Name: config.Spec.ClusterName}, &cluster); err != nil {
-		return nil, "", readError(err, reasonWaitingForCluster, "KubernetesCluster "+config.Spec.ClusterName)
+		return nil, "", readError(err, waitFor(reasonWaitingForCluster, "Waiting for KubernetesCluster "+config.Spec.ClusterName), "KubernetesCluster "+config.Spec.ClusterName)
 	}
 	ep := cluster.Status.Endpoint
 	if ep == nil || ep.Host == "" || ep.Port == 0 {
@@ -123,15 +124,15 @@ func (r *TalosConfigReconciler) readCluster(ctx context.Context, config *talosv1
 func (r *TalosConfigReconciler) readDiscovery(ctx context.Context, cluster *vitistackv1alpha3.KubernetesCluster) (*bool, error) {
 	var class vitistackv1alpha3.KubernetesClusterClass
 	if err := r.Get(ctx, client.ObjectKey{Name: cluster.Spec.ClassName}, &class); err != nil {
-		return nil, readError(err, reasonWaitingForClusterConfig, "KubernetesClusterClass "+cluster.Spec.ClassName)
+		return nil, readError(err, pollFor(reasonWaitingForClusterConfig, "Waiting for KubernetesClusterClass "+cluster.Spec.ClassName), "KubernetesClusterClass "+cluster.Spec.ClassName)
 	}
 	ref := class.Spec.ClusterProvider.ParametersRef
 	if ref == nil || ref.Group != talosv1alpha3.GroupVersion.Group || ref.Kind != talosClusterConfigKind {
-		return nil, waitFor(reasonWaitingForClusterConfig, "Waiting for KubernetesClusterClass "+class.Name+" to name a TalosClusterConfig")
+		return nil, pollFor(reasonWaitingForClusterConfig, "Waiting for KubernetesClusterClass "+class.Name+" to name a TalosClusterConfig")
 	}
 	var params talosv1alpha3.TalosClusterConfig
 	if err := r.Get(ctx, client.ObjectKey{Name: ref.Name}, &params); err != nil {
-		return nil, readError(err, reasonWaitingForClusterConfig, "TalosClusterConfig "+ref.Name)
+		return nil, readError(err, pollFor(reasonWaitingForClusterConfig, "Waiting for TalosClusterConfig "+ref.Name), "TalosClusterConfig "+ref.Name)
 	}
 	return params.Spec.Kubernetes.Discovery.Enabled, nil
 }
@@ -141,7 +142,7 @@ func (r *TalosConfigReconciler) readDiscovery(ctx context.Context, cluster *viti
 func (r *TalosConfigReconciler) readAddress(ctx context.Context, key client.ObjectKey, mac net.HardwareAddr) (machineAddress, error) {
 	var nc vitistackv1alpha1.NetworkConfiguration
 	if err := r.Get(ctx, key, &nc); err != nil {
-		return machineAddress{}, readError(err, reasonWaitingForAddress, "NetworkConfiguration "+key.Name)
+		return machineAddress{}, readError(err, waitFor(reasonWaitingForAddress, "Waiting for NetworkConfiguration "+key.Name), "NetworkConfiguration "+key.Name)
 	}
 	for _, iface := range nc.Status.NetworkInterfaces {
 		if sameMAC(iface.MacAddress, mac) {
@@ -194,24 +195,31 @@ func (r *TalosConfigReconciler) readSecretsBundle(ctx context.Context, config *t
 	name := config.Spec.ClusterName + clusterSecretsSuffix
 	var secret corev1.Secret
 	if err := r.Get(ctx, client.ObjectKey{Namespace: config.Namespace, Name: name}, &secret); err != nil {
-		return nil, readError(err, reasonWaitingForSecrets, "Secret "+name)
+		return nil, readError(err, pollFor(reasonWaitingForSecrets, "Waiting for Secret "+name), "Secret "+name)
 	}
 	bundle := secret.Data[secretsBundleKey]
 	if len(bundle) == 0 {
-		return nil, waitFor(reasonWaitingForSecrets, "Waiting for the secrets bundle in Secret "+name)
+		return nil, pollFor(reasonWaitingForSecrets, "Waiting for the secrets bundle in Secret "+name)
 	}
 	return bundle, nil
 }
 
-// waitFor is a step that waits for an input another controller writes.
+// waitFor is a step that waits for a watched input another controller
+// writes. It doesn't requeue: the watch starts the next pass.
 func waitFor(reason, message string) error {
+	return &stepError{Reason: reason, Err: &outcome.RetryError{Message: message}}
+}
+
+// pollFor is a step that waits for an input that isn't watched, so the pass
+// is requeued to look again.
+func pollFor(reason, message string) error {
 	return &stepError{Reason: reason, Err: &outcome.RetryError{Message: message, RetryAfter: requeueInputWait}}
 }
 
-// readError is a wait if the object doesn't exist yet, else an error.
-func readError(err error, reason, what string) error {
+// readError is notFound if the object doesn't exist yet, else an error.
+func readError(err, notFound error, what string) error {
 	if apierrors.IsNotFound(err) {
-		return waitFor(reason, "Waiting for "+what)
+		return notFound
 	}
 	return &stepError{Message: "Could not read " + what, Err: fmt.Errorf("getting %s: %w", what, err)}
 }

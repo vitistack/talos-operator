@@ -51,6 +51,8 @@ type MachineIntent struct {
 	KernelModules     []string
 	NodeLabels        map[string]string
 	NodeTaints        []corev1.Taint
+	// NodeAnnotations go on the worker's Kubernetes Node when it registers.
+	NodeAnnotations map[string]string
 	// Discovery is Talos cluster discovery; nil keeps the Talos default.
 	Discovery *bool
 	Patches   []talosv1alpha3.VersionedPatch
