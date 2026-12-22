@@ -12,9 +12,9 @@ not on the target is checked with `TalosUpgrader.CheckUpgrade` (machinery's
 `UpgradeableFrom`, and `SupportedWith` for `spec.version`). Downgrades are
 allowed where Talos allows them. A refusal or a rollback sets
 `Ready=False/UpgradeRefused`, is terminal, and halts passes at that
-generation; an installed node is still rebooted and uncordoned. Other
-`RejectedError`s set `Ready=False/Error` and retry with backoff; a later
-pass removes a stale one.
+generation; only a node installed for the current target is still rebooted
+and uncordoned. Other `RejectedError`s set `Ready=False/Error`, retried with
+backoff; each pass removes a stale one.
 
 **Consequences:** New Talos minors need a machinery bump first. Retrying a
 refusal without a spec change means pausing and unpausing.

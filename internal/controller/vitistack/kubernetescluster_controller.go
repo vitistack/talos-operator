@@ -18,7 +18,6 @@ package vitistack
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -155,11 +154,7 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 	defer func() {
 		if uerr := statusPatch.Apply(ctx, r.Client, StatusFieldOwner, client.ForceOwnership); client.IgnoreNotFound(uerr) != nil {
-			if apierrors.IsConflict(uerr) {
-				res, err = ctrl.Result{RequeueAfter: requeueStatusConflict}, nil
-				return
-			}
-			res, err = ctrl.Result{}, errors.Join(err, uerr)
+			res, err = statusApplyFailed(err, uerr)
 		}
 	}()
 
@@ -184,6 +179,20 @@ func (r *KubernetesClusterReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 	return r.ensureOSVersion(ctx, &kubernetesCluster, statusPatch, targetVersion)
+}
+
+// statusApplyFailed returns the result of a pass that returned err and whose
+// deferred status apply then failed with uerr.
+func statusApplyFailed(err, uerr error) (ctrl.Result, error) {
+	if apierrors.IsConflict(uerr) {
+		return ctrl.Result{RequeueAfter: requeueStatusConflict}, nil
+	}
+	if err == nil {
+		return ctrl.Result{}, uerr
+	}
+	// %v keeps a terminal err's text but not its type: the pass must be
+	// retried until its condition is written.
+	return ctrl.Result{}, fmt.Errorf("%v; %w", err, uerr)
 }
 
 // halted reports whether the pass leaves the cluster alone: it is paused, or

@@ -214,12 +214,13 @@ these steps.
   the support matrix of our Talos machinery (`TalosUpgrader.CheckUpgrade`):
   the upgrade path, including downgrades Talos allows, and `spec.version`
   against the target. A refusal sets `Ready=False/UpgradeRefused`; a node
-  already installed is still rebooted and uncordoned (ADR 0027).
+  installed for the current target is still rebooted and uncordoned, one
+  installed for an earlier target stays cordoned (ADR 0027).
 - A refusal or a rollback halts passes until the generation changes; pausing
   and unpausing the cluster retries. Any other `RejectedError` (credentials,
   a node's state) sets `Ready=False/Error` and is retried with exponential
-  backoff, since a fix outside the spec clears it; the next pass that gets
-  past it removes the condition (ADR 0027).
+  backoff, since a fix outside the spec clears it. Every pass removes it
+  first and sets it again only if the step fails again (ADR 0027).
 - The install pass records the node's boot ID in the install record and a
   later pass reboots, so the record is stored before the node goes down.
   Until the boot ID changes the node is still going down, even if it reports

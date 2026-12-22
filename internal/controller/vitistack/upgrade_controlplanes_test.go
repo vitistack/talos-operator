@@ -1801,3 +1801,31 @@ func TestEnsureOSVersionChecksUpgradeWithDeclaredKubernetesVersion(t *testing.T)
 		t.Errorf("checked = %+v, want %+v", talos.checked, want)
 	}
 }
+
+// A node drained and installed for an earlier target stays cordoned when Talos
+// refuses the new target: nothing changes until a human fixes the spec.
+func TestEnsureOSVersionRefusalKeepsNodeInstalledForEarlierTargetCordoned(t *testing.T) {
+	t.Parallel()
+
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	seedRecord(t, c, installRecord{machine: cp0, bootID: bootID(cp0Node), osVersion: earlierTalosVersion})
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	workload := &fakeWorkload{cordoned: map[string]bool{cp0Node: true}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
+	cluster := testCluster()
+	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion)
+	if !errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	if len(talos.rebooted) != 0 || len(talos.upgraded) != 0 || len(workload.uncordoned) != 0 {
+		t.Errorf("rebooted = %v, upgraded = %v, uncordoned = %v, want no node changed", talos.rebooted, talos.upgraded, workload.uncordoned)
+	}
+}

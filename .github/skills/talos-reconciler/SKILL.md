@@ -86,6 +86,9 @@ error strings or gRPC status codes in the reconciler.
 - `*RejectedError` -> `Ready=False/Error` (message from `e.Message`),
   `return ctrl.Result{}, err`: a fix outside the spec (credentials, node
   state) clears it, so it retries with backoff.
+- If the deferred status apply fails, the pass returns a non-terminal error
+  (the step error's text only), so it is retried until its condition is
+  written.
 - `*RetryError` -> `step.Reason` with `e.Message`,
   `return ctrl.Result{RequeueAfter: e.RetryAfter}, nil`.
 - other `error` -> `TransientError` condition with `step.Message` (never

@@ -11,6 +11,7 @@ import (
 	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -334,5 +335,32 @@ func TestReconcileRetriesRejectionAtTheSameGeneration(t *testing.T) {
 	}
 	if cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady); cond != nil {
 		t.Errorf("condition %s = %+v, want it removed once a pass gets past the rejection", conditionReady, cond)
+	}
+}
+
+// A refusal whose status could not be written must be retried: otherwise the
+// terminal error stops all requeues and the refusal never reaches status.
+func TestReconcileRetriesRefusalWhoseStatusWasNotWritten(t *testing.T) {
+	t.Parallel()
+
+	cluster := testCluster()
+	cluster.Finalizers = []string{finalizerName}
+	cluster.Spec.OSVersion = testTargetVersion
+	errStatus := errors.New("status write failed")
+	c := testClient(t, interceptor.Funcs{SubResourceApply: func(context.Context, client.Client, string, runtime.ApplyConfiguration, ...client.SubResourceApplyOption) error {
+		return errStatus
+	}}, append(controlPlanes(), cluster)...)
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
+
+	_, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
+	if !errors.Is(err, errStatus) {
+		t.Fatalf("err = %v, want the status write error", err)
+	}
+	if errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Errorf("err = %v is terminal: the refusal is never written to status and the pass is never retried", err)
 	}
 }
