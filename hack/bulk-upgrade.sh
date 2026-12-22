@@ -24,7 +24,7 @@ set -euo pipefail
 
 # ---- defaults ----------------------------------------------------------------
 
-DEFAULT_TARGET_VERSION="1.13.10"
+DEFAULT_TARGET_VERSION="1.13.14"
 
 TARGET_VERSION="${DEFAULT_TARGET_VERSION}"
 ENV_FILTER=""
