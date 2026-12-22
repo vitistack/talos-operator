@@ -1,6 +1,6 @@
 module github.com/vitistack/talos-operator
 
-go 1.27.3
+go 1.27.5
 
 godebug default=go1.27
 
