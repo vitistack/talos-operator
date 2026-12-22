@@ -23,8 +23,6 @@ import (
 	cosiserver "github.com/cosi-project/runtime/pkg/state/protobuf/server"
 	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
-	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
-	"github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"google.golang.org/grpc"
@@ -38,27 +36,25 @@ const rpcUpgrade = "Upgrade"
 // fakeNode is an in-process Talos node: the gRPC services the adapter calls,
 // served over mutual TLS on loopback so tests use the real Talos client.
 type fakeNode struct {
-	version        string
-	bootID         string
-	members        []*machine.EtcdMember
-	alarms         []*machine.EtcdMemberAlarm
-	installerImage string
-	exitCode       int32
-	noExitCode     bool
+	version    string
+	bootID     string
+	members    []*machine.EtcdMember
+	alarms     []*machine.EtcdMemberAlarm
+	exitCode   int32
+	noExitCode bool
 	// errs fails the named RPC with the given error.
 	errs map[string]error
 
-	mu              sync.Mutex
-	queriedLocal    []bool
-	forfeits        int
-	reboots         int
-	pulled          []string
-	pullNamespaces  []common.ContainerdNamespace
-	upgraded        []string
-	upgradeDrivers  []common.ContainerDriver
-	machineStatus   runtime.MachineStatusSpec
-	hostname        string
-	noMachineConfig bool
+	mu             sync.Mutex
+	queriedLocal   []bool
+	forfeits       int
+	reboots        int
+	pulled         []string
+	pullNamespaces []common.ContainerdNamespace
+	upgraded       []string
+	upgradeDrivers []common.ContainerDriver
+	machineStatus  runtime.MachineStatusSpec
+	hostname       string
 }
 
 func (n *fakeNode) fail(method string) error {
@@ -233,16 +229,6 @@ func (n *fakeNode) resources(t *testing.T) state.CoreState {
 		t.Fatal(err)
 	}
 	if err := st.Create(ctx, hs); err != nil {
-		t.Fatal(err)
-	}
-	if n.noMachineConfig {
-		return st
-	}
-	cfg, err := configloader.NewFromBytes([]byte("version: v1alpha1\nmachine:\n  type: controlplane\n  install:\n    image: " + n.installerImage + "\ncluster: {}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Create(ctx, config.NewMachineConfig(cfg)); err != nil {
 		t.Fatal(err)
 	}
 	return st

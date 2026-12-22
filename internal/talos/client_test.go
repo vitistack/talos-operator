@@ -21,7 +21,6 @@ var _ vitistack.TalosUpgrader = (*Client)(nil)
 const (
 	testRetryAfter = 7 * time.Second
 	testHostname   = "cp-0"
-	upgradedGHCR   = "ghcr.io/siderolabs/installer:v1.15.0"
 )
 
 func testClient() *Client {
@@ -30,12 +29,11 @@ func testClient() *Client {
 
 func runningNode() *fakeNode {
 	return &fakeNode{
-		version:        "v1.14.7",
-		bootID:         "boot-1",
-		hostname:       testHostname,
-		installerImage: "factory.talos.dev/installer/abc123:v1.14.7",
-		machineStatus:  runtime.MachineStatusSpec{Stage: runtime.MachineStageRunning, Status: runtime.MachineStatusStatus{Ready: true}},
-		members:        []*machine.EtcdMember{{Hostname: testHostname}, {Hostname: "cp-1"}, {Hostname: "cp-2", IsLearner: true}},
+		version:       "v1.14.7",
+		bootID:        "boot-1",
+		hostname:      testHostname,
+		machineStatus: runtime.MachineStatusSpec{Stage: runtime.MachineStageRunning, Status: runtime.MachineStatusStatus{Ready: true}},
+		members:       []*machine.EtcdMember{{Hostname: testHostname}, {Hostname: "cp-1"}, {Hostname: "cp-2", IsLearner: true}},
 	}
 }
 
@@ -213,10 +211,12 @@ func TestUpgrade(t *testing.T) {
 	n := runningNode()
 	ip, tc := n.start(t)
 
-	if err := testClient().Upgrade(t.Context(), tc, ip, "v1.15.0"); err != nil {
+	// Upgrade installs exactly the given reference, whatever the node runs.
+	const imageRef = "factory.example/nocloud-installer/def456:v1.15.0"
+	if err := testClient().Upgrade(t.Context(), tc, ip, imageRef); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"factory.talos.dev/installer/abc123:v1.15.0"}
+	want := []string{imageRef}
 	if !slices.Equal(n.pulled, want) {
 		t.Errorf("pulled = %v, want %v", n.pulled, want)
 	}
@@ -251,8 +251,6 @@ func TestUpgradeErrors(t *testing.T) {
 		{"pull unavailable", func(n *fakeNode) {
 			n.errs = map[string]error{"Pull": status.Error(codes.Unavailable, "registry down")}
 		}, true, false, 0},
-		{"no install image", func(n *fakeNode) { n.installerImage = "" }, false, true, 0},
-		{"no machine config", func(n *fakeNode) { n.noMachineConfig = true }, false, true, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -261,39 +259,10 @@ func TestUpgradeErrors(t *testing.T) {
 			tt.mutate(n)
 			ip, tc := n.start(t)
 
-			err := testClient().Upgrade(t.Context(), tc, ip, "v1.15.0")
+			err := testClient().Upgrade(t.Context(), tc, ip, "factory.example/nocloud-installer/def456:v1.15.0")
 			checkErr(t, err, tt.wantRetry, tt.wantRej)
 			if len(n.upgraded) != tt.wantUpgrades {
 				t.Errorf("upgrades = %d, want %d", len(n.upgraded), tt.wantUpgrades)
-			}
-		})
-	}
-}
-
-func TestInstallerImage(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		image   string
-		want    string
-		wantErr bool
-	}{
-		{"ghcr.io/siderolabs/installer:v1.14.7", upgradedGHCR, false},
-		{"factory.talos.dev/metal-installer/abc123:v1.14.7", "factory.talos.dev/metal-installer/abc123:v1.15.0", false},
-		{"registry.local:5000/installer:v1.14.7", "registry.local:5000/installer:v1.15.0", false},
-		{"registry.local:5000/installer", "registry.local:5000/installer:v1.15.0", false},
-		{"ghcr.io/siderolabs/installer:v1.14.7@sha256:abcd", upgradedGHCR, false},
-		{"ghcr.io/siderolabs/installer@sha256:abcd", upgradedGHCR, false},
-		{"", "", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.image, func(t *testing.T) {
-			t.Parallel()
-			got, err := installerImage(tt.image, "v1.15.0")
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("installerImage() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if got != tt.want {
-				t.Errorf("installerImage() = %q, want %q", got, tt.want)
 			}
 		})
 	}

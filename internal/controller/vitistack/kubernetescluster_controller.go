@@ -83,8 +83,9 @@ type KubernetesClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
-	Talos    TalosUpgrader
-	Workload WorkloadClient
+	Talos        TalosUpgrader
+	Workload     WorkloadClient
+	ImageFactory ImageFactory
 
 	// Config for poll interval
 	Config ControllerConfig

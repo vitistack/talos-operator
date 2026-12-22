@@ -172,7 +172,7 @@ func (r *TalosConfigReconciler) writeBootstrapData(ctx context.Context, config *
 	}
 	intent := machineIntent(config, in)
 	image := config.Spec.Template.Image
-	schematicID, err := r.Builder.SchematicID(ctx, image.Factory, installerExtensions(config, in.machine.Spec.ClassName))
+	schematicID, err := r.Builder.SchematicID(ctx, image.Factory, config.Spec.Template.InstallerExtensions(in.machine.Spec.ClassName))
 	if err != nil {
 		return &stepError{
 			Reason:  reasonImageFactoryUnavailable,
@@ -180,7 +180,7 @@ func (r *TalosConfigReconciler) writeBootstrapData(ctx context.Context, config *
 			Err:     fmt.Errorf("getting schematic from %s: %w", image.Factory, err),
 		}
 	}
-	intent.InstallImage = installerImage(image, schematicID, config.Spec.OSVersion)
+	intent.InstallImage = image.Ref(schematicID, config.Spec.OSVersion)
 
 	rendered, err := r.Builder.Render(in.secretsBundle, intent)
 	if err != nil {

@@ -16,28 +16,32 @@ import (
 )
 
 const (
-	reasonUpgradingControlPlane = "UpgradingControlPlane"
-	reasonDrainingNode          = "DrainingNode"
-	reasonRebootingNode         = "RebootingNode"
-	reasonWaitingForEtcd        = "WaitingForEtcd"
-	reasonWorkloadUnreachable   = "WorkloadUnreachable"
-	reasonWaitingForTalosConfig = "WaitingForTalosConfig"
+	reasonUpgradingControlPlane   = "UpgradingControlPlane"
+	reasonDrainingNode            = "DrainingNode"
+	reasonRebootingNode           = "RebootingNode"
+	reasonWaitingForEtcd          = "WaitingForEtcd"
+	reasonWorkloadUnreachable     = "WorkloadUnreachable"
+	reasonWaitingForTalosConfig   = "WaitingForTalosConfig"
+	reasonImageFactoryUnavailable = "ImageFactoryUnavailable"
 
 	talosConfigKind = "TalosConfig"
 )
 
 // controlPlaneNode is a control plane Machine, the IP its Talos API listens
-// on, its TalosConfig with the install record kept there (ADR 0022), and what
-// Talos reports about its node. ip is "" while the Machine has no address and
-// config is zero while it has no TalosConfig; info is zero then, and when
-// readErr says why Talos could not be read.
+// on, its TalosConfig with the install record kept there (ADR 0022) and the
+// installer image and extensions it declares for the Machine (ADR 0019), and
+// what Talos reports about its node. ip is "" while the Machine has no
+// address and config is zero while it has no TalosConfig; info is zero then,
+// and when readErr says why Talos could not be read.
 type controlPlaneNode struct {
-	name    string
-	ip      string
-	config  client.ObjectKey
-	install *talosv1alpha3.InstallStatus
-	info    NodeInfo
-	readErr error
+	name       string
+	ip         string
+	config     client.ObjectKey
+	install    *talosv1alpha3.InstallStatus
+	image      talosv1alpha3.InstallerImage
+	extensions []string
+	info       NodeInfo
+	readErr    error
 }
 
 // credentials are the cluster's Talos and Kubernetes API client configs, read
@@ -155,6 +159,8 @@ func (r *KubernetesClusterReconciler) observeControlPlanes(ctx context.Context, 
 		if config != nil {
 			n.config = client.ObjectKeyFromObject(config)
 			n.install = config.Status.Install
+			n.image = config.Spec.Template.Image
+			n.extensions = config.Spec.Template.InstallerExtensions(machine.Spec.ClassName)
 		}
 		if n.ip != "" {
 			n.info, n.readErr = r.readNode(ctx, talosconfig, n)
@@ -295,8 +301,12 @@ func (r *KubernetesClusterReconciler) drainAndUpgradeControlPlane(ctx context.Co
 		return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 	}
 
-	log.Debug("Upgrading control plane in-place", "name", target.name, "nodename", target.info.NodeName, "ip", target.ip)
-	if err := r.Talos.Upgrade(ctx, creds.talosconfig, target.ip, targetVersion); err != nil {
+	imageRef, err := r.installerImage(ctx, target, targetVersion)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	log.Debug("Upgrading control plane in-place", "name", target.name, "nodename", target.info.NodeName, "ip", target.ip, "image", imageRef)
+	if err := r.Talos.Upgrade(ctx, creds.talosconfig, target.ip, imageRef); err != nil {
 		return ctrl.Result{}, &stepError{
 			Reason:  reasonNodeUnreachable,
 			Message: "Could not install Talos on control plane node " + target.name,
@@ -315,6 +325,21 @@ func (r *KubernetesClusterReconciler) drainAndUpgradeControlPlane(ctx context.Co
 	}
 	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Installed Talos "+targetVersion+" on control plane node "+target.name))
 	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+}
+
+// installerImage is the installer the control plane's TalosConfig declares,
+// at the target version. The image factory is asked only when installing, so
+// a factory outage never blocks observing the cluster.
+func (r *KubernetesClusterReconciler) installerImage(ctx context.Context, target controlPlaneNode, targetVersion string) (string, error) {
+	schematicID, err := r.ImageFactory.SchematicID(ctx, target.image.Factory, target.extensions)
+	if err != nil {
+		return "", &stepError{
+			Reason:  reasonImageFactoryUnavailable,
+			Message: "Could not get the installer schematic from image factory " + target.image.Factory,
+			Err:     fmt.Errorf("getting schematic from %s for %s: %w", target.image.Factory, target.name, err),
+		}
+	}
+	return target.image.Ref(schematicID, targetVersion), nil
 }
 
 // rebootControlPlane hands over etcd leadership and reboots a control plane

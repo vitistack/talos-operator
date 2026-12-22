@@ -29,7 +29,7 @@ in `vitistack/common`, with its NodePool amendment (branch
 - [x] Implement the workload adapter in `internal/workload` with a non-blocking drain (ADR 0011).
 - [x] Wire both adapters into `cmd/main.go`.
 - [x] Add a `ConfigBuilder` to `internal/talos` that renders a worker for its Talos version (1.12 and later) from the secrets bundle and typed intent, with a `net0` link alias selected by MAC (ADR 0018), and gets the installer schematic from the image factory.
-- [ ] Build the installer image from the declared image and the target version instead of the node's install image (ADR 0019).
+- [x] Build the installer image from the declared image and the target version instead of the node's install image (ADR 0019).
 
 ## Control-plane upgrade
 
@@ -173,6 +173,7 @@ for the external `KubernetesCluster` type; acts only on our classes.
 - [ ] Observe an upgrade while another control plane is down.
 - [ ] Record the errors from a node that is powered off or rebooting.
 - [ ] Record the full stage sequence of a real upgrade.
+- [ ] Install a `nocloud` installer over a node installed with a `metal` installer (ADR 0019 assumes the platform can change on upgrade).
 
 ## Assumptions confirmed
 

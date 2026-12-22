@@ -40,7 +40,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		cluster := envtestCluster(ns.Name)
 		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
 
-		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: &fakeTalos{}, Workload: &fakeWorkload{}}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: &fakeTalos{}, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res).To(Equal(ctrl.Result{RequeueAfter: requeueUpgradeWait}))
@@ -58,7 +58,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		Expect(k8sClient.Delete(ctx, cluster)).To(Succeed())
 
 		talos := &fakeTalos{}
-		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, Workload: &fakeWorkload{}}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res).To(Equal(ctrl.Result{}))
@@ -92,6 +92,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 
 			config := talosConfig(m.Name)
 			config.Namespace = ns.Name
+			config.Spec.ClusterName = cluster.Name
 			Expect(k8sClient.Create(ctx, config)).To(Succeed())
 		}
 
@@ -100,7 +101,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 			talos.nodes[ip] = running(name, oldTalosVersion)
 		}
 		workload := &fakeWorkload{cordoned: map[string]bool{}}
-		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, Workload: workload}
+		r := &KubernetesClusterReconciler{Client: k8sClient, Scheme: scheme.Scheme, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
 
 		// pass is what one Reconcile left behind.
 		type pass struct {
@@ -173,6 +174,8 @@ var _ = Describe("KubernetesCluster Controller", func() {
 			{reasonUpgradeCompleted, "", ""},
 		}))
 		Expect(talos.upgraded).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
+		declared := "factory.example/nocloud-installer/abc123:" + testTargetVersion
+		Expect(talos.images).To(Equal([]string{declared, declared, declared}))
 		Expect(talos.forfeited).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
 		Expect(talos.rebooted).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
 		Expect(workload.uncordoned).To(Equal([]string{cp0Node, cp1Node, cp2Node}))

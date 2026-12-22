@@ -23,8 +23,8 @@ doc comments; they are the contract.
   cordon marker). Per-cluster credentials (`talosconfig`, `kubeconfig`) and
   node IPs or names are arguments to each call.
 - The installer image comes from the declared image and the target version,
-  never from the node's `machine.install.image` (ADR 0019). Until the declared
-  image field exists, the adapter swaps the tag on the node's image (interim).
+  never from the node's `machine.install.image` (ADR 0019). The reconciler
+  builds the reference; `Upgrade` pulls and installs exactly what it is given.
 - Every method bounds its work with `context.WithTimeout`
   (`RPCTimeout`; `InstallTimeout` for `Upgrade`), so an unresponsive node never
   hangs a reconcile worker.

@@ -100,7 +100,7 @@ func reconcileHandsOff(t *testing.T, c client.Client, cluster *vitistackv1alpha3
 		cp1IP: running(cp1Node, oldTalosVersion),
 		cp2IP: running(cp2Node, oldTalosVersion),
 	}}
-	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
 
 	res, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 	if err != nil {
@@ -170,7 +170,7 @@ func TestReconcileDoesNotUpgradePausedCluster(t *testing.T) {
 	c := testClient(t, interceptor.Funcs{}, append(controlPlanes(), cluster)...)
 	talos := &fakeTalos{nodes: onOldVersion()}
 	workload := &fakeWorkload{}
-	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: workload}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
 
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}
 	for range 2 {
@@ -227,7 +227,7 @@ func TestReconcileDeletionRemovesOnlyOurFinalizer(t *testing.T) {
 	cluster.Finalizers = []string{v1Finalizer, finalizerName}
 	cluster.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
 	c := testClient(t, interceptor.Funcs{}, cluster, testClass(testClassName, clusterProviderName))
-	r := &KubernetesClusterReconciler{Client: c, Talos: &fakeTalos{}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: &fakeTalos{}, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}}
 
 	if _, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)}); err != nil {
 		t.Fatal(err)

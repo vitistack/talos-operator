@@ -226,8 +226,10 @@ these steps.
   as the Kubernetes Node name, never by the `Machine` name.
 - The installer image is built from the declared image (factory, platform,
   schematic) and the target version, never from the node's
-  `machine.install.image` (ADR 0019). The current code still swaps the tag of
-  the node's image until the declared image field exists.
+  `machine.install.image` (ADR 0019). The reconciler reads the image and the
+  extensions from the control plane's `TalosConfig`, asks `ImageFactory` for
+  the schematic only when it installs, and passes the full image reference to
+  `TalosUpgrader.Upgrade`.
 
 **Workers (planned).** Replaced, only after every control plane runs the
 target. The new node installs the desired version from its own machine

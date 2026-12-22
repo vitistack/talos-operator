@@ -258,10 +258,11 @@ func setupControllers(mgr ctrl.Manager, cfg vitictrl.ControllerConfig) error {
 		HTTPClient:     &http.Client{Timeout: 30 * time.Second},
 	})
 	if err := (&vitictrl.KubernetesClusterReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Config: cfg,
-		Talos:  talosClient,
+		Client:       mgr.GetClient(),
+		Scheme:       mgr.GetScheme(),
+		Config:       cfg,
+		Talos:        talosClient,
+		ImageFactory: talosClient,
 		Workload: workload.NewClient(workload.Config{
 			Timeout:    30 * time.Second,
 			RetryAfter: 15 * time.Second,

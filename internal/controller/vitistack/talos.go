@@ -12,11 +12,11 @@ type TalosUpgrader interface {
 	// Node reports the node's lifecycle state, Talos version, and readiness.
 	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
 
-	// Upgrade installs talosVersion into the node's inactive boot slot and
-	// returns when the installer has finished. The node keeps running the old
-	// version until Reboot. Talos neither checks etcd health nor drains the
-	// node: the caller does.
-	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
+	// Upgrade installs the installer image imageRef into the node's inactive
+	// boot slot and returns when the installer has finished. The node keeps
+	// running the old version until Reboot. Talos neither checks etcd health
+	// nor drains the node: the caller does.
+	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, imageRef string) error
 
 	// Reboot asks the node to reboot and returns once Talos has accepted it;
 	// progress is observed through Node.
@@ -30,6 +30,13 @@ type TalosUpgrader interface {
 	// EtcdHealth reports the etcd cluster's members and alarms as the node
 	// sees them.
 	EtcdHealth(ctx context.Context, talosconfig []byte, nodeIP string) (EtcdHealth, error)
+}
+
+// ImageFactory resolves the schematic of a Talos installer image.
+type ImageFactory interface {
+	// SchematicID returns the ID the image factory at factory gives the
+	// schematic with extensions.
+	SchematicID(ctx context.Context, factory string, extensions []string) (string, error)
 }
 
 // NodeInfo is the observed state of one Talos node.

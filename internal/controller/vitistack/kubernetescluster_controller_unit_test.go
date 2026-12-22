@@ -24,6 +24,9 @@ const (
 	testClusterName   = "cluster"
 	testClassName     = "talos"
 	testTargetVersion = "v1.14.7"
+	testFactory       = "factory.example"
+	testSchematicID   = "abc123"
+	testMachineClass  = "local"
 	oldTalosVersion   = "v1.13.5"
 	// earlierTalosVersion is a target the spec asked for before testTargetVersion.
 	earlierTalosVersion = "v1.14.0"
@@ -67,7 +70,9 @@ type fakeTalos struct {
 	etcd    map[string]EtcdHealth
 	etcdErr error
 
-	upgraded  []string
+	upgraded []string
+	// images are the installer image refs Upgrade was given, in call order.
+	images    []string
 	forfeited []string
 	rebooted  []string
 }
@@ -82,9 +87,29 @@ func (f *fakeTalos) Node(_ context.Context, _ []byte, nodeIP string) (NodeInfo, 
 	return f.nodes[nodeIP], nil
 }
 
-func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, nodeIP, _ string) error {
+func (f *fakeTalos) Upgrade(_ context.Context, _ []byte, nodeIP, imageRef string) error {
 	f.upgraded = append(f.upgraded, nodeIP)
+	f.images = append(f.images, imageRef)
 	return f.upgradeErr
+}
+
+// fakeImageFactory returns schematicID, or err, for every request.
+type fakeImageFactory struct {
+	schematicID string
+	err         error
+
+	requests []schematicRequest
+}
+
+// schematicRequest is one SchematicID call.
+type schematicRequest struct {
+	factory    string
+	extensions []string
+}
+
+func (f *fakeImageFactory) SchematicID(_ context.Context, factory string, extensions []string) (string, error) {
+	f.requests = append(f.requests, schematicRequest{factory: factory, extensions: extensions})
+	return f.schematicID, f.err
 }
 
 func (f *fakeTalos) Reboot(_ context.Context, _ []byte, nodeIP string) error {
@@ -221,7 +246,7 @@ func machine(name, role, ip string) *vitistackv1alpha3.Machine {
 			vitistackv1alpha3.RoleLabel:    role,
 		},
 		Spec: vitistackv1alpha3.MachineSpec{
-			ClassName: "local",
+			ClassName: testMachineClass,
 			Bootstrap: &vitistackv1alpha3.Bootstrap{ConfigRef: vitistackv1alpha3.ObjectReference{
 				Group: talosv1alpha3.GroupVersion.Group, Kind: talosConfigKind, Name: name,
 			}},
@@ -233,8 +258,27 @@ func machine(name, role, ip string) *vitistackv1alpha3.Machine {
 	return m
 }
 
+// talosConfig returns the TalosConfig of control plane Machine name. Its
+// template declares the installer image and extensions for the Machines'
+// class.
 func talosConfig(name string) *talosv1alpha3.TalosConfig {
-	return &talosv1alpha3.TalosConfig{Name: name, Namespace: testNamespace}
+	return &talosv1alpha3.TalosConfig{
+		Name: name, Namespace: testNamespace,
+		Spec: talosv1alpha3.TalosConfigSpec{
+			ClusterName: testClusterName,
+			Role:        talosv1alpha3.RoleControlPlane,
+			Version:     "1.33.2",
+			OSVersion:   oldTalosVersion,
+			Template: talosv1alpha3.TalosConfigTemplateSpec{
+				Image: talosv1alpha3.InstallerImage{
+					Factory: testFactory, Platform: "nocloud", Extensions: []string{"siderolabs/iscsi-tools"},
+				},
+				MachineClasses: map[string]talosv1alpha3.MachineClassIntent{
+					testMachineClass: {Extensions: []string{"siderolabs/qemu-guest-agent"}},
+				},
+			},
+		},
+	}
 }
 
 // installRecord is the install recorded in the TalosConfig of a control plane
@@ -284,6 +328,8 @@ func without[T client.Object](objs []client.Object, name string) []client.Object
 func controlPlanes() []client.Object {
 	other := machine("other-cp-0", vitistackv1alpha3.RoleControlPlane, otherCPIP)
 	other.Labels[vitistackv1alpha3.ClusterLabel] = "other"
+	workerConfig := talosConfig("worker-0")
+	workerConfig.Spec.Role = talosv1alpha3.RoleWorker
 	return []client.Object{
 		testClass(testClassName, clusterProviderName),
 		talosSecrets(),
@@ -291,7 +337,7 @@ func controlPlanes() []client.Object {
 		machine(cp2, vitistackv1alpha3.RoleControlPlane, cp2IP), talosConfig(cp2),
 		machine(cp0, vitistackv1alpha3.RoleControlPlane, cp0IP), talosConfig(cp0),
 		machine(cp1, vitistackv1alpha3.RoleControlPlane, cp1IP), talosConfig(cp1),
-		machine("worker-0", vitistackv1alpha3.RoleWorker, wrk0IP), talosConfig("worker-0"),
+		machine("worker-0", vitistackv1alpha3.RoleWorker, wrk0IP), workerConfig,
 		other, talosConfig(other.Name),
 	}
 }
@@ -341,7 +387,7 @@ func TestReconcileUpgradesToSpecOSVersion(t *testing.T) {
 				cp1IP: running(cp1Node, tt.running),
 				cp2IP: running(cp2Node, tt.running),
 			}}
-			r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}}
+			r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: &fakeWorkload{}}
 
 			res, err := r.Reconcile(testCtx(t), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cluster)})
 			if err != nil {

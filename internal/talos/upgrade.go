@@ -5,15 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
-	"github.com/cosi-project/runtime/pkg/safe"
-	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
-	"github.com/siderolabs/talos/pkg/machinery/resources/config"
-
-	"github.com/vitistack/talos-operator/internal/controller/outcome"
 )
 
 // systemContainerd is where talosctl pulls installer images; the installer
@@ -40,10 +34,10 @@ func (c *Client) Reboot(ctx context.Context, talosconfig []byte, nodeIP string) 
 	return nil
 }
 
-// Upgrade implements vitistack.TalosUpgrader. It installs talosVersion with
-// the node's current installer image, keeping its schematic, and does not
-// reboot. It blocks until the install finishes or InstallTimeout passes.
-func (c *Client) Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error {
+// Upgrade implements vitistack.TalosUpgrader. It pulls and installs imageRef
+// and does not reboot. It blocks until the install finishes or
+// InstallTimeout passes.
+func (c *Client) Upgrade(ctx context.Context, talosconfig []byte, nodeIP, imageRef string) error {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.InstallTimeout)
 	defer cancel()
 
@@ -53,51 +47,35 @@ func (c *Client) Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosV
 	}
 	defer func() { _ = tc.Close() }()
 
-	mc, err := safe.StateGetByID[*config.MachineConfig](ctx, tc.COSI, config.ActiveID)
-	if state.IsNotFoundError(err) {
-		return &outcome.RejectedError{Message: "Talos node has no machine configuration", Err: fmt.Errorf("reading machine config of %s: %w", nodeIP, err)}
-	}
+	pull, err := tc.ImageClient.Pull(ctx, &machine.ImageServicePullRequest{Containerd: systemContainerd, ImageRef: imageRef})
 	if err != nil {
-		return c.mapError(err, "reading machine config of "+nodeIP)
-	}
-	var current string
-	if cfg := mc.Config(); cfg != nil && cfg.Machine() != nil {
-		current = cfg.Machine().Install().Image()
-	}
-	image, err := installerImage(current, talosVersion)
-	if err != nil {
-		return &outcome.RejectedError{Message: "Talos node has no installer image configured", Err: fmt.Errorf("upgrading %s: %w", nodeIP, err)}
-	}
-
-	pull, err := tc.ImageClient.Pull(ctx, &machine.ImageServicePullRequest{Containerd: systemContainerd, ImageRef: image})
-	if err != nil {
-		return c.mapError(err, "pulling "+image+" on "+nodeIP)
+		return c.mapError(err, "pulling "+imageRef+" on "+nodeIP)
 	}
 	if err := drain(pull); err != nil {
-		return c.mapError(err, "pulling "+image+" on "+nodeIP)
+		return c.mapError(err, "pulling "+imageRef+" on "+nodeIP)
 	}
 
 	upgrade, err := tc.LifecycleClient.Upgrade(ctx, &machine.LifecycleServiceUpgradeRequest{
 		Containerd: systemContainerd,
-		Source:     &machine.InstallArtifactsSource{ImageName: image},
+		Source:     &machine.InstallArtifactsSource{ImageName: imageRef},
 	})
 	if err != nil {
-		return c.mapError(err, "upgrading "+nodeIP+" to "+image)
+		return c.mapError(err, "upgrading "+nodeIP+" to "+imageRef)
 	}
 	for {
 		resp, err := upgrade.Recv()
 		if errors.Is(err, io.EOF) {
-			return fmt.Errorf("upgrading %s to %s: stream ended without exit code", nodeIP, image)
+			return fmt.Errorf("upgrading %s to %s: stream ended without exit code", nodeIP, imageRef)
 		}
 		if err != nil {
-			return c.mapError(err, "upgrading "+nodeIP+" to "+image)
+			return c.mapError(err, "upgrading "+nodeIP+" to "+imageRef)
 		}
 		exit, ok := resp.GetProgress().GetResponse().(*machine.LifecycleServiceInstallProgress_ExitCode)
 		if !ok {
 			continue
 		}
 		if exit.ExitCode != 0 {
-			return fmt.Errorf("upgrading %s to %s: installer exited with code %d", nodeIP, image, exit.ExitCode)
+			return fmt.Errorf("upgrading %s to %s: installer exited with code %d", nodeIP, imageRef, exit.ExitCode)
 		}
 		return nil
 	}
@@ -113,17 +91,4 @@ func drain[T any](stream interface{ Recv() (T, error) }) error {
 			return err
 		}
 	}
-}
-
-// installerImage returns image with its tag set to talosVersion and any digest
-// dropped, so a factory schematic image keeps its schematic.
-func installerImage(image, talosVersion string) (string, error) {
-	if image == "" {
-		return "", errors.New("no installer image")
-	}
-	repo, _, _ := strings.Cut(image, "@")
-	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
-		repo = repo[:i]
-	}
-	return repo + ":" + talosVersion, nil
 }

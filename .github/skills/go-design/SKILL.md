@@ -87,7 +87,9 @@ Proverbs. In particular:
 - Package names: short, lowercase, singular, no underscores.
 - Banned in type and package names: `Factory`, `Manager`, `Service`, `Helper`,
   `Util`, `Utils`, `Common`, `Base`, `Impl`, `Wrapper`, and `Handler` outside
-  HTTP.
+  HTTP. One exception: `ImageFactory`, because Talos's
+  [Image Factory](https://factory.talos.dev) is the domain's name for the
+  service, not a creational pattern.
 - No stutter: `talos.Client`, not `talos.TalosClient`.
 - No `Get` prefix on getters: `Version()`, not `GetVersion()`.
 - Initialisms keep their case: `NodeIP`, `TalosAPIURL`, `ID`, `VIP`.
@@ -292,7 +294,7 @@ before:
 // internal/controller/vitistack
 type TalosUpgrader interface {
 	Node(ctx context.Context, talosconfig []byte, nodeIP string) (NodeInfo, error)
-	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, talosVersion string) error
+	Upgrade(ctx context.Context, talosconfig []byte, nodeIP, imageRef string) error
 	Reboot(ctx context.Context, talosconfig []byte, nodeIP string) error
 	ForfeitEtcdLeadership(ctx context.Context, talosconfig []byte, nodeIP string) error
 	EtcdHealth(ctx context.Context, talosconfig []byte, nodeIP string) (EtcdHealth, error)

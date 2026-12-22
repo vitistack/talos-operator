@@ -32,6 +32,7 @@ func TestEnsureOSVersion(t *testing.T) {
 		name     string
 		talos    *fakeTalos
 		workload *fakeWorkload
+		factory  *fakeImageFactory
 		objs     []client.Object
 		funcs    interceptor.Funcs
 
@@ -878,6 +879,48 @@ func TestEnsureOSVersion(t *testing.T) {
 			wantUpgraded:  []string{cp0IP},
 		},
 		{
+			name: "image factory unreachable requeues after its delay without installing",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			factory:       &fakeImageFactory{err: &outcome.RetryError{Message: "Image factory is not answering", RetryAfter: 7 * time.Second}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: 7 * time.Second},
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonImageFactoryUnavailable,
+			wantDrained:   []string{cp0Node},
+		},
+		{
+			name: "image factory rejection is fatal",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			factory:       &fakeImageFactory{err: &outcome.RejectedError{Message: "Image factory rejected the schematic"}},
+			objs:          controlPlanes(),
+			wantErr:       reconcile.TerminalError(nil),
+			wantCondition: conditionReady,
+			wantReason:    conditionReadyReasonError,
+			wantDrained:   []string{cp0Node},
+		},
+		{
+			name: "image factory error is returned",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			factory:       &fakeImageFactory{err: errBoom},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonTransientError,
+			wantDrained:   []string{cp0Node},
+		},
+		{
 			name:          "control plane without bootstrap config waits",
 			talos:         &fakeTalos{nodes: onOldVersion()},
 			objs:          withMachine(controlPlanes(), cp1, func(m *vitistackv1alpha3.Machine) { m.Spec.Bootstrap = nil }),
@@ -982,6 +1025,10 @@ func TestEnsureOSVersion(t *testing.T) {
 			if workload == nil {
 				workload = &fakeWorkload{}
 			}
+			factory := tt.factory
+			if factory == nil {
+				factory = &fakeImageFactory{schematicID: testSchematicID}
+			}
 			// Interceptors fail only the reconciler's calls, not the test's
 			// own writes and reads.
 			c := testClient(t, interceptor.Funcs{}, tt.objs...)
@@ -989,9 +1036,10 @@ func TestEnsureOSVersion(t *testing.T) {
 				seedRecord(t, c, record)
 			}
 			r := &KubernetesClusterReconciler{
-				Client:   interceptor.NewClient(c, tt.funcs),
-				Talos:    tt.talos,
-				Workload: workload,
+				Client:       interceptor.NewClient(c, tt.funcs),
+				Talos:        tt.talos,
+				ImageFactory: factory,
+				Workload:     workload,
 			}
 			statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
 			if err != nil {
@@ -1146,9 +1194,10 @@ func TestEnsureOSVersionWarnsAboutRollbackOfEarlierTarget(t *testing.T) {
 			c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
 			seedRecord(t, c, installRecord{machine: cp1, bootID: tt.recordBoot, osVersion: installed})
 			r := &KubernetesClusterReconciler{
-				Client:   c,
-				Talos:    &partialNodeTalos{fakeTalos: talos, nodeIP: cp1IP, err: tt.readErr},
-				Workload: &fakeWorkload{},
+				Client:       c,
+				Talos:        &partialNodeTalos{fakeTalos: talos, nodeIP: cp1IP, err: tt.readErr},
+				ImageFactory: &fakeImageFactory{schematicID: testSchematicID},
+				Workload:     &fakeWorkload{},
 			}
 			cluster := testCluster()
 			statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
@@ -1191,9 +1240,10 @@ func TestEnsureOSVersionNeverUpgradesTwoNodes(t *testing.T) {
 	}
 	workload := &fakeWorkload{}
 	r := &KubernetesClusterReconciler{
-		Client:   testClient(t, interceptor.Funcs{}, controlPlanes()...),
-		Talos:    talos,
-		Workload: workload,
+		Client:       testClient(t, interceptor.Funcs{}, controlPlanes()...),
+		Talos:        talos,
+		ImageFactory: &fakeImageFactory{schematicID: testSchematicID},
+		Workload:     workload,
 	}
 
 	for range 2 {
@@ -1223,7 +1273,7 @@ func TestEnsureOSVersionRetargetToRecordedNodesRunningVersionDoesNotDrainAnother
 	talos := &fakeTalos{nodes: onOldVersion()}
 	talos.nodes[cp1IP] = running(cp1Node, testTargetVersion)
 	workload := &fakeWorkload{cordoned: map[string]bool{cp1Node: true}}
-	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: workload}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
 	cluster := testCluster()
 	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
 	if err != nil {
@@ -1257,9 +1307,10 @@ func TestEnsureOSVersionRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 	}}
 	cluster := testCluster()
 	r := &KubernetesClusterReconciler{
-		Client:   testClient(t, interceptor.Funcs{}, controlPlanes()...),
-		Talos:    talos,
-		Workload: &fakeWorkload{},
+		Client:       testClient(t, interceptor.Funcs{}, controlPlanes()...),
+		Talos:        talos,
+		ImageFactory: &fakeImageFactory{schematicID: testSchematicID},
+		Workload:     &fakeWorkload{},
 	}
 
 	pass := func() {
@@ -1494,4 +1545,127 @@ func recordedOnFirst(nodes []controlPlaneNode, install *talosv1alpha3.InstallSta
 	nodes = slices.Clone(nodes)
 	nodes[0].install = install
 	return nodes
+}
+
+// TestEnsureOSVersionInstallsDeclaredImage checks that a control plane is
+// installed from the installer image its TalosConfig declares, built from
+// the image's and the machine class's extensions, never from the node's.
+func TestEnsureOSVersionInstallsDeclaredImage(t *testing.T) {
+	t.Parallel()
+
+	cluster := testCluster()
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	talos := &fakeTalos{nodes: map[string]NodeInfo{
+		cp0IP: running(cp0Node, testTargetVersion),
+		cp1IP: running(cp1Node, testTargetVersion),
+		cp2IP: running(cp2Node, oldTalosVersion),
+	}}
+	factory := &fakeImageFactory{schematicID: testSchematicID}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}, ImageFactory: factory}
+	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion); err != nil {
+		t.Fatal(err)
+	}
+
+	wantRequests := []schematicRequest{{
+		factory:    testFactory,
+		extensions: []string{"siderolabs/iscsi-tools", "siderolabs/qemu-guest-agent"},
+	}}
+	if !slices.EqualFunc(factory.requests, wantRequests, func(a, b schematicRequest) bool {
+		return a.factory == b.factory && slices.Equal(a.extensions, b.extensions)
+	}) {
+		t.Errorf("schematic requests = %+v, want %+v", factory.requests, wantRequests)
+	}
+	wantImages := []string{"factory.example/nocloud-installer/abc123:v1.14.7"}
+	if !slices.Equal(talos.images, wantImages) {
+		t.Errorf("installed images = %v, want %v", talos.images, wantImages)
+	}
+}
+
+// TestEnsureOSVersionInstallsTargetsOwnImage checks that the node being
+// installed gets the image its own TalosConfig declares for its own machine
+// class, not another control plane's.
+func TestEnsureOSVersionInstallsTargetsOwnImage(t *testing.T) {
+	t.Parallel()
+
+	objs := withMachine(controlPlanes(), cp2, func(m *vitistackv1alpha3.Machine) { m.Spec.ClassName = "big" })
+	for i, o := range objs {
+		if config, ok := o.(*talosv1alpha3.TalosConfig); ok && config.Name == cp2 {
+			config = config.DeepCopy()
+			config.Spec.Template.Image = talosv1alpha3.InstallerImage{Factory: "other.example", Platform: "metal"}
+			config.Spec.Template.MachineClasses = map[string]talosv1alpha3.MachineClassIntent{"big": {Extensions: []string{"siderolabs/nvidia"}}}
+			objs[i] = config
+		}
+	}
+	c := testClient(t, interceptor.Funcs{}, objs...)
+	talos := &fakeTalos{nodes: map[string]NodeInfo{
+		cp0IP: running(cp0Node, testTargetVersion),
+		cp1IP: running(cp1Node, testTargetVersion),
+		cp2IP: running(cp2Node, oldTalosVersion),
+	}}
+	factory := &fakeImageFactory{schematicID: testSchematicID}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: &fakeWorkload{}, ImageFactory: factory}
+	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(testCluster(), string(StatusFieldOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.ensureOSVersion(testCtx(t), testCluster(), statusPatch, testTargetVersion); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(factory.requests) != 1 || factory.requests[0].factory != "other.example" || !slices.Equal(factory.requests[0].extensions, []string{"siderolabs/nvidia"}) {
+		t.Errorf("schematic requests = %+v, want one to other.example for siderolabs/nvidia", factory.requests)
+	}
+	if want := []string{"other.example/metal-installer/abc123:v1.14.7"}; !slices.Equal(talos.images, want) {
+		t.Errorf("installed images = %v, want %v", talos.images, want)
+	}
+}
+
+// TestEnsureOSVersionAsksFactoryOnlyWhenInstalling checks that passes that
+// wait for a drain or reboot a node never ask the image factory.
+func TestEnsureOSVersionAsksFactoryOnlyWhenInstalling(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		workload *fakeWorkload
+		nodes    map[string]NodeInfo
+		records  []installRecord
+
+		wantRebooted []string
+	}{
+		{name: "drain with pods left", workload: &fakeWorkload{podsLeft: true}, nodes: onOldVersion()},
+		{name: "reboot of the installed node", workload: &fakeWorkload{}, nodes: onOldVersion(),
+			records:      []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+			wantRebooted: []string{cp0IP}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+			for _, record := range tt.records {
+				seedRecord(t, c, record)
+			}
+			talos := &fakeTalos{nodes: tt.nodes}
+			// Asking the factory fails the pass.
+			factory := &fakeImageFactory{err: errors.New("factory must not be asked")}
+			r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: tt.workload, ImageFactory: factory}
+			statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(testCluster(), string(StatusFieldOwner))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := r.ensureOSVersion(testCtx(t), testCluster(), statusPatch, testTargetVersion); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(talos.rebooted, tt.wantRebooted) {
+				t.Errorf("rebooted = %v, want %v", talos.rebooted, tt.wantRebooted)
+			}
+		})
+	}
 }

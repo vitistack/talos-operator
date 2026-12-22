@@ -169,7 +169,7 @@ until it is released.
 
 ## Open decisions
 
-- Installer image for `Upgrade`: still the node's own install image with the
-  tag swapped. ADR 0019 replaces it with the declared image once that field
-  exists in a CRD.
+- Installer image for `Upgrade`: built from the control plane's `TalosConfig`
+  image and the target version (ADR 0019). Still to observe on the rig:
+  installing a `nocloud` installer over a `metal`-installed node.
 - `ApplyMaintenanceConfig` was removed from `TalosUpgrader`; the worker phase adds it back.

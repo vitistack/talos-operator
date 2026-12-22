@@ -55,21 +55,6 @@ func linkIntent(links []talosv1alpha3.Link, mac net.HardwareAddr, addr machineAd
 	return link
 }
 
-// installerExtensions are the template's image extensions followed by those
-// of the Machine's class.
-func installerExtensions(config *talosv1alpha3.TalosConfig, className string) []string {
-	tmpl := config.Spec.Template
-	exts := make([]string, 0, len(tmpl.Image.Extensions)+len(tmpl.MachineClasses[className].Extensions))
-	exts = append(exts, tmpl.Image.Extensions...)
-	return append(exts, tmpl.MachineClasses[className].Extensions...)
-}
-
-// installerImage is the image factory's installer for the platform and
-// schematic at the OS version.
-func installerImage(image talosv1alpha3.InstallerImage, schematicID, osVersion string) string {
-	return image.Factory + "/" + image.Platform + "-installer/" + schematicID + ":" + osVersion
-}
-
 // nodeAnnotations are the annotations a worker's Node carries: its cluster,
 // Machine, machine class and, if the Machine has one, pool.
 func nodeAnnotations(cluster string, machine *vitistackv1alpha3.Machine) map[string]string {
