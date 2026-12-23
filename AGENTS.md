@@ -184,6 +184,8 @@ you state why in the comment.
 
 ## Workflow
 
+- For questions asking how the codebase works, where a behaviour or safety gate
+  lives, or for a walkthrough of commits, delegate to the `librarian` agent.
 - Follow the `change-workflow` skill: outline first, have it reviewed, implement
   test-first, then hand the diff to the `adversary` agent before handing back.
 - Work test-first (`reconciler-tdd`): no production code without a failing
