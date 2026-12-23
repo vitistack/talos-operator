@@ -64,7 +64,7 @@ coupling.
    (secrets bundle and talosconfig). Rendered configs are not stored; they
    are generated per Talos version (ADR 0018). v2 reads the talosconfig from
    `<cluster>-talos-secrets` and the kubeconfig from `<cluster>-kubeconfig`;
-   the migration copies v1's Secret there. Secrets are **never** used as a
+   `hack/adopt` copies v1's Secret there (ADR 0029). Secrets are **never** used as a
    state database for flags, timestamps, health checks, or upgrade bookkeeping.
 5. **Observed state, not sticky flags.** Every phase decides what to do from
    live observations: child `Machine` CRs, `ControlPlaneVirtualSharedIP`, the
@@ -152,7 +152,8 @@ shape: `talos-reconciler` skill):
    `KubernetesClusterClass` names `talos.vitistack.io/cluster` as
    `clusterProvider.controllerName` and that are annotated
    `vitistack.io/managed-by: talos-operator-v2`, releasing our finalizer on
-   all others, including clusters whose class is missing (ADR 0016); set up
+   all others, including clusters whose class is missing (ADR 0016;
+   `hack/adopt` sets the annotation on v1 clusters, ADR 0029); set up
    the deferred status apply; handle deletion; add the finalizer; stop while
    `spec.paused` is set.
 2. **Target:** no `spec.osVersion` -> nothing to do.

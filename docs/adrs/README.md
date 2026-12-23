@@ -41,3 +41,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0026](0026-worker-node-annotations.md) | Worker Nodes carry four vitistack annotations under the v1 keys |
 | [0027](0027-upgrade-guards.md) | Talos machinery decides upgrade paths; only a refused spec halts |
 | [0028](0028-leftover-cordons-cleared-first.md) | Leftover cordons are cleared before a control plane goes down |
+| [0029](0029-control-plane-adoption-tool.md) | A one-shot tool hands v1 control planes to v2 |

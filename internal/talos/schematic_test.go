@@ -35,14 +35,14 @@ func factoryServer(t *testing.T, status int, body string) (*Client, string, *str
 
 func TestSchematicID(t *testing.T) {
 	t.Parallel()
-	c, factory, got := factoryServer(t, http.StatusCreated, `{"id":"abc123"}`)
+	c, factory, got := factoryServer(t, http.StatusCreated, `{"id":"`+testSchematicID+`"}`)
 
 	id, err := c.SchematicID(t.Context(), factory, []string{"siderolabs/qemu-guest-agent", "siderolabs/iscsi-tools", "siderolabs/qemu-guest-agent"})
 	if err != nil {
 		t.Fatalf("SchematicID error = %v", err)
 	}
-	if id != "abc123" {
-		t.Errorf("SchematicID = %q, want abc123", id)
+	if id != testSchematicID {
+		t.Errorf("SchematicID = %q, want %s", id, testSchematicID)
 	}
 	want := "customization:\n    systemExtensions:\n        officialExtensions:\n            - siderolabs/iscsi-tools\n            - siderolabs/qemu-guest-agent\n"
 	if *got != want {

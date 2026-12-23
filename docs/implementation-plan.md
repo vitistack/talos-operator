@@ -144,8 +144,11 @@ for the external `KubernetesCluster` type; acts only on our classes.
 
 ## Migration
 
+- [x] Hand a v1 cluster's control planes to v2 with `hack/adopt`: standard Secrets, a TalosConfig per control plane, Machine labels and `spec.bootstrap`, then `managed-by` (ADR 0029).
+- [ ] Adopt workers (needs the NodePool and MachineSet controllers).
 - [ ] Import observed versions and hand-applied settings from each node's running config, then dry-run the first re-render per node with a report per cluster (ADR 0020).
-- [ ] Copy v1's `$SECRET_PREFIX<clusterId>` Secret into the standard Secrets with owner references, and delete orphaned v1 Secrets (ADR 0021).
+- [x] Copy v1's `$SECRET_PREFIX<clusterId>` Secret into the standard Secrets with owner references (`hack/adopt`, ADR 0021).
+- [ ] Delete orphaned v1 Secrets (ADR 0021).
 
 ## Plumbing
 

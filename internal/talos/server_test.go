@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	cosiserver "github.com/cosi-project/runtime/pkg/state/protobuf/server"
 	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/extensions"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"google.golang.org/grpc"
@@ -55,6 +57,9 @@ type fakeNode struct {
 	upgradeDrivers []common.ContainerDriver
 	machineStatus  runtime.MachineStatusSpec
 	hostname       string
+	// platform is the PlatformMetadata platform; "" leaves the resource out.
+	platform   string
+	extensions []extensions.Metadata
 }
 
 func (n *fakeNode) fail(method string) error {
@@ -230,6 +235,20 @@ func (n *fakeNode) resources(t *testing.T) state.CoreState {
 	}
 	if err := st.Create(ctx, hs); err != nil {
 		t.Fatal(err)
+	}
+	if n.platform != "" {
+		pm := runtime.NewPlatformMetadataSpec(runtime.NamespaceName, runtime.PlatformMetadataID)
+		pm.TypedSpec().Platform = n.platform
+		if err := st.Create(ctx, pm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, m := range n.extensions {
+		es := runtime.NewExtensionStatus(runtime.NamespaceName, strconv.Itoa(i))
+		es.TypedSpec().Metadata = m
+		if err := st.Create(ctx, es); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return st
 }
