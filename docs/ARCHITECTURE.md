@@ -157,8 +157,19 @@ shape: `talos-reconciler` skill):
    `spec.paused` is set.
 2. **Target:** no `spec.osVersion` -> nothing to do.
 3. **Control planes:** in-place upgrade, one node at a time (see Upgrades).
-4. **Done:** `Upgrading=False, reason=Completed`. Workers are not upgraded
-   until the NodePool and MachineSet controllers exist.
+4. **Done:** `Upgrading=False, reason=Completed` and
+   `ControlPlaneUpgraded=True, reason=UpToDate`. Every pass that reaches the
+   control planes sets `ControlPlaneUpgraded=False, reason=Pending` first, so
+   only a pass that verifies them all on target and uncordoned leaves it
+   True; a node a drain left cordoned is uncordoned first, one per pass.
+   Paused, halted, target-less, and handed-back passes leave it alone: a
+   reader must also require its `observedGeneration` to equal the cluster's
+   `metadata.generation` and the cluster to be managed by v2. True can lag
+   one pass when a control plane falls off target at the same generation
+   and the status apply conflicts; NodePools only roll on a new generation,
+   so that lag never starts a rollout. It compares the OS version only until
+   Kubernetes upgrades exist. Workers are
+   not upgraded until the NodePool and MachineSet controllers exist.
 
 Cluster bring-up, scale-down, endpoints, and workload label sync are still
 done by v1.
@@ -186,7 +197,8 @@ KubernetesCluster --(cluster provider: this reconciler)--> control-plane Machine
 - **NodePool controller:** one NodePool per pool; hashes the template; rolls
   out by replace (new MachineSet, scale up, wait for `Ready`, scale the old one
   down) within `strategy.maxSurge`/`maxUnavailable`; takes a new Kubernetes
-  version only after `ControlPlaneUpgraded=True`; writes `WorkersReady`.
+  version only after `ControlPlaneUpgraded=True` at the cluster's current
+  generation, on clusters managed by v2; writes `WorkersReady`.
 - **MachineSet controller:** creates a bootstrap config (from the class's
   current worker template; a template edit alone changes nothing, ADR 0024),
   then the Machine; on scale-down deletes not-`Ready`
@@ -215,7 +227,10 @@ these steps.
   the upgrade path, including downgrades Talos allows, and `spec.version`
   against the target. A refusal sets `Ready=False/UpgradeRefused`; a node
   installed for the current target is still rebooted and uncordoned, one
-  installed for an earlier target stays cordoned (ADR 0027).
+  installed for an earlier target stays cordoned (ADR 0027), and one a drain
+  left cordoned with nothing installed is uncordoned before the refusal. If
+  that uncordon fails (e.g. the workload API is down), its error is reported
+  and retried instead, so a rollout never halts with such a node cordoned.
 - A refusal or a rollback halts passes until the generation changes; pausing
   and unpausing the cluster retries. Any other `RejectedError` (credentials,
   a node's state) sets `Ready=False/Error` and is retried with exponential
@@ -234,6 +249,11 @@ these steps.
   upgrades need the record; replaced Machines never get one. When
   `spec.osVersion` changes mid-upgrade, the node with a record is installed
   over before any other node is drained.
+- A drain that left pods cordons the node without a record. If the target
+  then moves, the node is uncordoned, one per pass, before another node is
+  drained or rebooted and before the rollout reports done, so a node is
+  taken down only while no other control plane is cordoned by us. Those
+  passes need the workload API, also for a staged reboot (ADR 0028).
 - Drain and uncordon go by `NodeInfo.NodeName`, the hostname Talos registers
   as the Kubernetes Node name, never by the `Machine` name.
 - The installer image is built from the declared image (factory, platform,

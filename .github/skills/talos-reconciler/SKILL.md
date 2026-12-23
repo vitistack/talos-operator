@@ -40,9 +40,10 @@ rather than a copy here.
    generation (ADR 0027) -> return; deletion and handback above still run.
    Any other `Ready=False` is removed; a pass that fails again sets it anew. Empty `spec.osVersion` ->
    return.
-9. `ensureOSVersion`: read the credentials Secrets, then the phase
-   `ensureControlPlaneOSVersion`, then set `Upgrading` False with reason
-   `Completed`. Workers wait for the NodePool and MachineSet controllers.
+9. `ensureOSVersion`: set `ControlPlaneUpgraded=False/Pending`, read the
+   credentials Secrets, then the phase `ensureControlPlaneOSVersion`, then set
+   `Upgrading=False/Completed` and `ControlPlaneUpgraded=True/UpToDate`.
+   Workers wait for the NodePool and MachineSet controllers.
 
 The install record is written by `applyInstall`, a direct status apply on the
 control plane's `TalosConfig` under `StatusFieldOwner`, not by the

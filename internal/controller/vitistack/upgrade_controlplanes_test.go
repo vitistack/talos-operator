@@ -16,6 +16,7 @@ import (
 	talosv1alpha3 "github.com/vitistack/talos-operator/api/talos/v1alpha3"
 	"github.com/vitistack/talos-operator/internal/controller/outcome"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -155,6 +156,115 @@ func TestEnsureOSVersion(t *testing.T) {
 			wantResult:    ctrl.Result{},
 			wantCondition: conditionUpgrading,
 			wantReason:    reasonUpgradeCompleted,
+		},
+		{
+			// A drain left pods and the target moved back to what cp-1 runs.
+			name: "control plane left cordoned on target is uncordoned before completing",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp1Node: true, cp2Node: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp1Node},
+		},
+		{
+			// cp-0 got the earlier target, cp-1's drain for it left pods,
+			// then the target moved back to what cp-1 runs.
+			name: "control plane left cordoned is uncordoned before draining another",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, earlierTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp1Node: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp1Node},
+		},
+		{
+			name: "uncordon error before draining is returned without draining",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			workload:      &fakeWorkload{uncordonErr: errBoom},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonTransientError,
+		},
+		{
+			name: "control plane left cordoned is uncordoned before a refused upgrade is reported",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
+				},
+				checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+			},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp1Node: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp1Node},
+		},
+		{
+			name: "control plane left cordoned is uncordoned while etcd is unhealthy",
+			talos: &fakeTalos{
+				nodes: map[string]NodeInfo{
+					cp0IP: running(cp0Node, oldTalosVersion),
+					cp1IP: running(cp1Node, testTargetVersion),
+					cp2IP: running(cp2Node, testTargetVersion),
+				},
+				etcdErr: errBoom,
+			},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp1Node: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp1Node},
+		},
+		{
+			// A node left cordoned (e.g. by an operator version before this
+			// fix) must not stay cordoned while another one reboots.
+			name: "control plane left cordoned is uncordoned before rebooting an installed one",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, oldTalosVersion),
+			}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp1Node: true, cp0Node: true}},
+			objs:           controlPlanes(),
+			records:        []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp1Node},
+			wantRecords:    []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+		},
+		{
+			name: "uncordon error on target is returned",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, testTargetVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			workload:      &fakeWorkload{uncordonErr: errBoom},
+			objs:          controlPlanes(),
+			wantErr:       errBoom,
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonTransientError,
 		},
 		{
 			name: "single pending control plane is installed and recorded",
@@ -419,6 +529,7 @@ func TestEnsureOSVersion(t *testing.T) {
 				cp2IP: etcdMembers(cp0Node, cp0Node, cp2Node),
 			}},
 			objs:          controlPlanes(),
+			workload:      &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
 			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
 			wantCondition: conditionUpgrading,
 			wantReason:    reasonWaitingForEtcd,
@@ -608,6 +719,20 @@ func TestEnsureOSVersion(t *testing.T) {
 			wantDrained:   []string{cp0Node},
 		},
 		{
+			name: "control plane being drained stays cordoned while its drain goes on",
+			talos: &fakeTalos{nodes: map[string]NodeInfo{
+				cp0IP: running(cp0Node, oldTalosVersion),
+				cp1IP: running(cp1Node, testTargetVersion),
+				cp2IP: running(cp2Node, testTargetVersion),
+			}},
+			workload:      &fakeWorkload{podsLeft: true, cordoned: map[string]bool{cp0Node: true}},
+			objs:          controlPlanes(),
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonDrainingNode,
+			wantDrained:   []string{cp0Node},
+		},
+		{
 			name: "drain unreachable requeues after its delay",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, oldTalosVersion),
@@ -774,20 +899,18 @@ func TestEnsureOSVersion(t *testing.T) {
 			wantReason:    reasonUpgradingControlPlane,
 		},
 		{
-			name: "upgraded control plane without a record is not uncordoned",
+			name: "upgraded control plane without a record is uncordoned before draining the next",
 			talos: &fakeTalos{nodes: map[string]NodeInfo{
 				cp0IP: running(cp0Node, testTargetVersion),
 				cp1IP: running(cp1Node, oldTalosVersion),
 				cp2IP: running(cp2Node, oldTalosVersion),
 			}},
-			workload:      &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
-			objs:          controlPlanes(),
-			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
-			wantCondition: conditionUpgrading,
-			wantReason:    reasonUpgradingControlPlane,
-			wantDrained:   []string{cp1Node},
-			wantUpgraded:  []string{cp1IP},
-			wantRecords:   []installRecord{{machine: cp1, bootID: bootID(cp1Node), osVersion: testTargetVersion}},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp0Node},
 		},
 		{
 			name: "last rebooted control plane is uncordoned before completing",
@@ -1037,6 +1160,45 @@ func TestEnsureOSVersion(t *testing.T) {
 			},
 		},
 		{
+			// A drain for an earlier target cordoned cp-0 and left pods; the
+			// new target is refused, so passes halt with cp-0 still cordoned.
+			name: "control plane left cordoned on a refused target is uncordoned before the refusal",
+			talos: &fakeTalos{
+				nodes:     onOldVersion(),
+				checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+			},
+			workload:       &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
+			objs:           controlPlanes(),
+			wantResult:     ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition:  conditionUpgrading,
+			wantReason:     reasonUpgradingControlPlane,
+			wantUncordoned: []string{cp0Node},
+		},
+		{
+			name:          "staged control plane that is itself cordoned is rebooted, not uncordoned",
+			talos:         &fakeTalos{nodes: onOldVersion()},
+			workload:      &fakeWorkload{cordoned: map[string]bool{cp0Node: true}},
+			objs:          controlPlanes(),
+			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+			wantResult:    ctrl.Result{RequeueAfter: requeueUpgradeWait},
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonRebootingNode,
+			wantForfeited: []string{cp0IP},
+			wantRebooted:  []string{cp0IP},
+			wantRecords:   []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+		},
+		{
+			name:          "uncordon error before rebooting is returned without rebooting",
+			talos:         &fakeTalos{nodes: onOldVersion()},
+			workload:      &fakeWorkload{uncordonErr: errBoom},
+			objs:          controlPlanes(),
+			records:       []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+			wantErr:       errBoom,
+			wantCondition: conditionUpgrading,
+			wantReason:    reasonTransientError,
+			wantRecords:   []installRecord{{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion}},
+		},
+		{
 			name: "upgrade Talos does not support is fatal before draining",
 			talos: &fakeTalos{
 				nodes:     onOldVersion(),
@@ -1161,6 +1323,17 @@ func TestEnsureOSVersion(t *testing.T) {
 				t.Errorf("condition %s not set", tt.wantCondition)
 			} else if cond.Reason != tt.wantReason {
 				t.Errorf("condition %s reason = %q, want %q", tt.wantCondition, cond.Reason, tt.wantReason)
+			}
+			// Only a completed upgrade verifies every control plane on target.
+			wantUpgraded := metav1.ConditionFalse
+			wantUpgradedReason := reasonPending
+			if tt.wantReason == reasonUpgradeCompleted {
+				wantUpgraded, wantUpgradedReason = metav1.ConditionTrue, reasonUpToDate
+			}
+			if cond, ok := statusPatch.GetCondition(conditionControlPlaneUpgraded); !ok {
+				t.Errorf("condition %s not set", conditionControlPlaneUpgraded)
+			} else if cond.Status != wantUpgraded || cond.Reason != wantUpgradedReason {
+				t.Errorf("condition %s = %s/%s, want %s/%s", conditionControlPlaneUpgraded, cond.Status, cond.Reason, wantUpgraded, wantUpgradedReason)
 			}
 			if !slices.Equal(workload.drained, tt.wantDrained) {
 				t.Errorf("drained = %v, want %v", workload.drained, tt.wantDrained)
@@ -1434,6 +1607,41 @@ func TestEnsureOSVersionRebootsOnlyAfterRecordingTheInstall(t *testing.T) {
 	}
 	if want := []string{cp0IP, cp0IP}; !slices.Equal(talos.rebooted, want) {
 		t.Errorf("rebooted = %v, want %v", talos.rebooted, want)
+	}
+}
+
+func TestFreeToUncordon(t *testing.T) {
+	t.Parallel()
+
+	node := func(name string) controlPlaneNode { return controlPlaneNode{info: NodeInfo{NodeName: name}} }
+	staged := node(cp0Node)
+	staged.install = &talosv1alpha3.InstallStatus{OSVersion: earlierTalosVersion}
+	refusal := &refusedError{Message: testRejection}
+
+	tests := []struct {
+		name    string
+		nodes   []controlPlaneNode
+		next    controlPlaneNode
+		refusal error
+		want    []string
+	}{
+		{name: "next stays cordoned", nodes: []controlPlaneNode{node(cp0Node), node(cp1Node)}, next: node(cp0Node), want: []string{cp1Node}},
+		{name: "refused next with nothing staged is freed", nodes: []controlPlaneNode{node(cp0Node), node(cp1Node)}, next: node(cp0Node), refusal: refusal, want: []string{cp0Node, cp1Node}},
+		{name: "refused next with an install staged stays cordoned", nodes: []controlPlaneNode{staged, node(cp1Node)}, next: staged, refusal: refusal, want: []string{cp1Node}},
+		{name: "node sharing next's hostname stays cordoned", nodes: []controlPlaneNode{node(cp0Node), node(cp0Node), node(cp1Node)}, next: node(cp0Node), want: []string{cp1Node}},
+		{name: "unknown Node name is never skipped", nodes: []controlPlaneNode{node(""), node(cp1Node)}, next: node(""), want: []string{"", cp1Node}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, n := range freeToUncordon(tt.nodes, tt.next, tt.refusal) {
+				got = append(got, n.info.NodeName)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -1827,5 +2035,210 @@ func TestEnsureOSVersionRefusalKeepsNodeInstalledForEarlierTargetCordoned(t *tes
 	}
 	if len(talos.rebooted) != 0 || len(talos.upgraded) != 0 || len(workload.uncordoned) != 0 {
 		t.Errorf("rebooted = %v, upgraded = %v, uncordoned = %v, want no node changed", talos.rebooted, talos.upgraded, workload.uncordoned)
+	}
+}
+
+// ensureOSVersionPass runs one ensureOSVersion pass with a fresh status patch.
+func ensureOSVersionPass(t *testing.T, r *KubernetesClusterReconciler) (*kcStatusPatch, ctrl.Result, error) {
+	t.Helper()
+	cluster := testCluster()
+	statusPatch, err := vitistackv1alpha3ac.KubernetesClusterStatusUpdater(cluster, string(StatusFieldOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.ensureOSVersion(testCtx(t), cluster, statusPatch, testTargetVersion)
+	return statusPatch, res, err
+}
+
+func TestEnsureOSVersionRefusalUncordonsOnePerPassThenIsReported(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	workload := &fakeWorkload{cordoned: map[string]bool{cp0Node: true, cp2Node: true}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
+
+	for i, want := range []string{cp0Node, cp2Node} {
+		_, res, err := ensureOSVersionPass(t, r)
+		if err != nil || res.RequeueAfter != requeueUpgradeWait || len(workload.uncordoned) != i+1 || workload.uncordoned[i] != want {
+			t.Fatalf("pass %d: res = %v, err = %v, uncordoned = %v", i, res, err, workload.uncordoned)
+		}
+	}
+	statusPatch, _, err := ensureOSVersionPass(t, r)
+	if !errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	if cond, ok := statusPatch.GetCondition(conditionReady); !ok || cond.Reason != reasonUpgradeRefused {
+		t.Errorf("Ready = %v, want UpgradeRefused", cond)
+	}
+}
+
+func TestEnsureOSVersionRefusalUncordonsOthersButKeepsInstalledNode(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	seedRecord(t, c, installRecord{machine: cp0, bootID: bootID(cp0Node), osVersion: earlierTalosVersion})
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	workload := &fakeWorkload{cordoned: map[string]bool{cp0Node: true, cp1Node: true}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
+
+	if _, _, err := ensureOSVersionPass(t, r); err != nil {
+		t.Fatalf("pass 1 err = %v", err)
+	}
+	if _, _, err := ensureOSVersionPass(t, r); !errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("pass 2 err = %v, want the refusal", err)
+	}
+	if !slices.Equal(workload.uncordoned, []string{cp1Node}) || len(talos.rebooted) != 0 || len(talos.upgraded) != 0 {
+		t.Errorf("uncordoned = %v, rebooted = %v, upgraded = %v", workload.uncordoned, talos.rebooted, talos.upgraded)
+	}
+}
+
+// A refusal waits for the uncordon of a node a drain left cordoned: the
+// uncordon error is reported and retried, not the refusal.
+func TestEnsureOSVersionRefusalWaitsForUncordonWhileWorkloadUnreachable(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	workload := &fakeWorkload{uncordonErr: &outcome.RejectedError{Message: "Workload cluster kubeconfig is invalid"}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
+
+	statusPatch, _, err := ensureOSVersionPass(t, r)
+	if _, ok := errors.AsType[*refusedError](err); ok {
+		t.Errorf("err = %v, want the uncordon error, not the refusal", err)
+	}
+	if _, ok := errors.AsType[*outcome.RejectedError](err); !ok {
+		t.Errorf("err = %v, want the uncordon RejectedError", err)
+	}
+	if cond, ok := statusPatch.GetCondition(conditionReady); ok && cond.Reason == reasonUpgradeRefused {
+		t.Errorf("Ready = %+v, want no UpgradeRefused before the uncordon succeeds", cond)
+	}
+}
+
+// A check error that is no refusal leaves the node being drained cordoned.
+func TestEnsureOSVersionCheckErrorKeepsNodeBeingDrainedCordoned(t *testing.T) {
+	t.Parallel()
+	errBoom := errors.New("boom")
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	talos := &fakeTalos{nodes: onOldVersion(), checkErrs: map[string]error{oldTalosVersion: errBoom}}
+	workload := &fakeWorkload{podsLeft: true, cordoned: map[string]bool{cp0Node: true}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, ImageFactory: &fakeImageFactory{schematicID: testSchematicID}, Workload: workload}
+
+	_, _, err := ensureOSVersionPass(t, r)
+	if !errors.Is(err, errBoom) {
+		t.Errorf("err = %v, want errBoom", err)
+	}
+	if len(workload.uncordoned) != 0 {
+		t.Errorf("uncordoned = %v, want the node being drained kept cordoned on a transient check error", workload.uncordoned)
+	}
+}
+
+func TestEnsureOSVersionUnexpectedCheckErrorIsNotMaskedByUncordon(t *testing.T) {
+	t.Parallel()
+	checkErr := errors.New("compatibility check failed")
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	talos := &fakeTalos{nodes: onOldVersion(), checkErrs: map[string]error{oldTalosVersion: checkErr}}
+	workload := &fakeWorkload{uncordonErr: &outcome.RetryError{Message: "Workload API unavailable", RetryAfter: time.Second}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: workload}
+
+	_, res, err := ensureOSVersionPass(t, r)
+	if !errors.Is(err, checkErr) || res != (ctrl.Result{}) {
+		t.Errorf("res = %v, err = %v, want empty result and compatibility check error", res, err)
+	}
+}
+
+func TestEnsureOSVersionRefusalWaitsForTransientUncordonFailure(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	talos := &fakeTalos{
+		nodes:     onOldVersion(),
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	retry := &outcome.RetryError{Message: "Workload API unavailable", RetryAfter: time.Second}
+	workload := &fakeWorkload{cordoned: map[string]bool{cp0Node: true}, uncordonErr: retry}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: workload}
+
+	statusPatch, res, err := ensureOSVersionPass(t, r)
+	if err != nil || res != (ctrl.Result{RequeueAfter: retry.RetryAfter}) {
+		t.Fatalf("res = %v, err = %v, want retry after %v and no error", res, err, retry.RetryAfter)
+	}
+	if cond, ok := statusPatch.GetCondition(conditionUpgrading); !ok || cond.Reason != reasonWorkloadUnreachable {
+		t.Errorf("Upgrading = %+v, want WorkloadUnreachable", cond)
+	}
+	workload.uncordonErr = nil
+	if _, _, err := ensureOSVersionPass(t, r); err != nil || workload.cordoned[cp0Node] {
+		t.Fatalf("after recovery: err = %v, cordoned = %v, want successful uncordon", err, workload.cordoned)
+	}
+	if _, _, err := ensureOSVersionPass(t, r); !errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Errorf("after uncordon: err = %v, want terminal refusal", err)
+	}
+}
+
+// workloadWithNodeNameCheck rejects empty names, as the workload API client does.
+type workloadWithNodeNameCheck struct {
+	fakeWorkload
+}
+
+func (w *workloadWithNodeNameCheck) Uncordon(ctx context.Context, kubeconfig []byte, nodeName string) (bool, error) {
+	if nodeName == "" {
+		return false, errors.New("resource name may not be empty")
+	}
+	return w.fakeWorkload.Uncordon(ctx, kubeconfig, nodeName)
+}
+
+func TestEnsureOSVersionRefusalDoesNotSkipUnknownNodeName(t *testing.T) {
+	t.Parallel()
+
+	nodes := onOldVersion()
+	nodes[cp0IP] = running("", oldTalosVersion)
+	talos := &fakeTalos{
+		nodes:     nodes,
+		checkErrs: map[string]error{oldTalosVersion: &outcome.RejectedError{Message: testRejection}},
+	}
+	workload := &workloadWithNodeNameCheck{}
+	workload.cordoned = map[string]bool{cp0Node: true}
+	r := &KubernetesClusterReconciler{
+		Client: testClient(t, interceptor.Funcs{}, controlPlanes()...), Talos: talos, Workload: workload,
+	}
+
+	statusPatch, res, err := ensureOSVersionPass(t, r)
+	if errors.Is(err, reconcile.TerminalError(nil)) {
+		t.Fatalf("got terminal refusal with unknown Node name and leftover cordon = %t, want retry", workload.cordoned[cp0Node])
+	}
+	if err == nil && res.RequeueAfter == 0 {
+		t.Errorf("res = %v, err = %v, want retry while the Node name is unknown", res, err)
+	}
+	if cond, ok := statusPatch.GetCondition(conditionReady); ok && cond.Reason == reasonUpgradeRefused {
+		t.Errorf("Ready = %+v, want no terminal refusal before the cordon can be checked", cond)
+	}
+}
+
+func TestEnsureOSVersionStagedNodeWithSharedHostnameDoesNotReboot(t *testing.T) {
+	t.Parallel()
+
+	c := testClient(t, interceptor.Funcs{}, controlPlanes()...)
+	seedRecord(t, c, installRecord{machine: cp0, bootID: bootID(cp0Node), osVersion: testTargetVersion})
+	nodes := onOldVersion()
+	nodes[cp1IP] = running(cp0Node, oldTalosVersion)
+	talos := &fakeTalos{nodes: nodes}
+	workload := &fakeWorkload{cordoned: map[string]bool{cp0Node: true}}
+	r := &KubernetesClusterReconciler{Client: c, Talos: talos, Workload: workload}
+
+	statusPatch, res, err := ensureOSVersionPass(t, r)
+	if err != nil || res != (ctrl.Result{RequeueAfter: requeueUpgradeWait}) {
+		t.Errorf("res = %v, err = %v, want wait for unique hostnames", res, err)
+	}
+	if cond, ok := statusPatch.GetCondition(conditionUpgrading); !ok || cond.Reason != reasonWaitingForEtcd {
+		t.Errorf("Upgrading = %+v, want WaitingForEtcd", cond)
+	}
+	if len(workload.uncordoned)+len(workload.drained)+len(talos.rebooted)+len(talos.forfeited)+len(talos.upgraded) != 0 {
+		t.Errorf("uncordoned = %v, drained = %v, forfeited = %v, rebooted = %v, upgraded = %v; want no mutations",
+			workload.uncordoned, workload.drained, talos.forfeited, talos.rebooted, talos.upgraded)
 	}
 }

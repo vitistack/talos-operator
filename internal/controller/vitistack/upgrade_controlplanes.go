@@ -2,6 +2,7 @@ package vitistack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -98,14 +99,24 @@ func (r *KubernetesClusterReconciler) ensureControlPlaneOSVersion(ctx context.Co
 		res, err := r.finishControlPlane(ctx, statusPatch, creds.kubeconfig, step.node)
 		return false, res, err
 	case reportUpgraded:
-		return true, ctrl.Result{}, nil
-	case rebootInstalled:
-		// The install is staged; finish it whatever Talos would allow now.
-	case installTargetVersion:
+		return r.uncordonControlPlanes(ctx, statusPatch, creds.kubeconfig, nodes)
+	case rebootInstalled, installTargetVersion:
 		// Refuse before draining another node, so a rollout that cannot
-		// finish never starts and an upgraded node is still uncordoned.
-		if err := r.checkUpgrades(nodes, targetVersion, kubernetesCluster.Spec.Version); err != nil {
-			return false, ctrl.Result{}, err
+		// finish never starts. A staged install is finished whatever Talos
+		// would allow now.
+		var refusal error
+		if step.action == installTargetVersion {
+			if refusal = r.checkUpgrades(nodes, targetVersion, kubernetesCluster.Spec.Version); refusal != nil && !isRefusal(refusal) {
+				return false, ctrl.Result{}, refusal
+			}
+		}
+		// Never take a node down, nor halt on a refusal, while a drain left
+		// another node cordoned.
+		if done, res, err := r.uncordonControlPlanes(ctx, statusPatch, creds.kubeconfig, freeToUncordon(nodes, step.node, refusal)); !done {
+			return false, res, err
+		}
+		if refusal != nil {
+			return false, ctrl.Result{}, refusal
 		}
 	default:
 		return false, ctrl.Result{}, fmt.Errorf("unknown control plane action %d", step.action)
@@ -376,28 +387,27 @@ func (r *KubernetesClusterReconciler) rebootControlPlane(ctx context.Context, st
 	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
 }
 
-// finishControlPlane gives a control plane node that is ready on its new boot
-// its workloads back and drops the install record from its TalosConfig.
-func (r *KubernetesClusterReconciler) finishControlPlane(ctx context.Context, statusPatch *kcStatusPatch, kubeconfig []byte, target controlPlaneNode) (ctrl.Result, error) {
-	log := logr.FromContextAsSlogLogger(ctx)
+// freeToUncordon returns the nodes a leftover cordon may be cleared from when
+// next is due to go down: all but next, or all when refusal stops next before
+// anything was staged on it. A node with an install staged stays cordoned
+// (ADR 0027). Nodes are matched by Node name, the name Uncordon acts on; one
+// whose name is unknown is always included, so its cordon is never assumed.
+func freeToUncordon(nodes []controlPlaneNode, next controlPlaneNode, refusal error) []controlPlaneNode {
+	if refusal != nil && next.install == nil {
+		return nodes
+	}
+	var free []controlPlaneNode
+	for _, n := range nodes {
+		if n.info.NodeName == "" || n.info.NodeName != next.info.NodeName {
+			free = append(free, n)
+		}
+	}
+	return free
+}
 
-	uncordoned, err := r.Workload.Uncordon(ctx, kubeconfig, target.info.NodeName)
-	if err != nil {
-		return ctrl.Result{}, &stepError{
-			Reason:  reasonWorkloadUnreachable,
-			Message: "Could not uncordon control plane node " + target.name,
-			Err:     fmt.Errorf("uncordoning node %s: %w", target.info.NodeName, err),
-		}
-	}
-	if uncordoned {
-		log.Info("Uncordoned upgraded control plane node", "machine", target.name, "node", target.info.NodeName)
-	}
-	if err := r.applyInstall(ctx, target.config, nil); err != nil {
-		return ctrl.Result{}, &stepError{
-			Message: "Could not clear the install record of control plane node " + target.name,
-			Err:     fmt.Errorf("clearing install record of %s: %w", target.name, err),
-		}
-	}
-	statusPatch.SetCondition(upgradingCondition(reasonUpgradingControlPlane, "Upgraded control plane node "+target.name))
-	return ctrl.Result{RequeueAfter: requeueUpgradeWait}, nil
+// isRefusal reports whether err refuses the target; other errors are
+// returned before any leftover cordon is cleared.
+func isRefusal(err error) bool {
+	_, refused := errors.AsType[*refusedError](err)
+	return refused
 }

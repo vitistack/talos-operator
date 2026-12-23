@@ -29,6 +29,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -89,6 +90,7 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		// pass is what one Reconcile left behind.
 		type pass struct {
 			reason   string
+			upgraded metav1.ConditionStatus
 			install  string
 			cordoned string
 		}
@@ -115,8 +117,11 @@ var _ = Describe("KubernetesCluster Controller", func() {
 
 			var got vitistackv1alpha3.KubernetesCluster
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), &got)).To(Succeed())
-			Expect(got.Status.Conditions).To(HaveLen(1))
-			p := pass{reason: got.Status.Conditions[0].Reason}
+			Expect(got.Status.Conditions).To(HaveLen(2))
+			p := pass{
+				reason:   meta.FindStatusCondition(got.Status.Conditions, conditionUpgrading).Reason,
+				upgraded: meta.FindStatusCondition(got.Status.Conditions, conditionControlPlaneUpgraded).Status,
+			}
 
 			var configs talosv1alpha3.TalosConfigList
 			Expect(k8sClient.List(ctx, &configs, client.InNamespace(ns.Name))).To(Succeed())
@@ -145,16 +150,16 @@ var _ = Describe("KubernetesCluster Controller", func() {
 		}
 
 		Expect(passes).To(Equal([]pass{
-			{reasonUpgradingControlPlane, cp0, cp0Node},
-			{reasonRebootingNode, cp0, cp0Node},
-			{reasonUpgradingControlPlane, "", ""},
-			{reasonUpgradingControlPlane, cp1, cp1Node},
-			{reasonRebootingNode, cp1, cp1Node},
-			{reasonUpgradingControlPlane, "", ""},
-			{reasonUpgradingControlPlane, cp2, cp2Node},
-			{reasonRebootingNode, cp2, cp2Node},
-			{reasonUpgradingControlPlane, "", ""},
-			{reasonUpgradeCompleted, "", ""},
+			{reasonUpgradingControlPlane, metav1.ConditionFalse, cp0, cp0Node},
+			{reasonRebootingNode, metav1.ConditionFalse, cp0, cp0Node},
+			{reasonUpgradingControlPlane, metav1.ConditionFalse, "", ""},
+			{reasonUpgradingControlPlane, metav1.ConditionFalse, cp1, cp1Node},
+			{reasonRebootingNode, metav1.ConditionFalse, cp1, cp1Node},
+			{reasonUpgradingControlPlane, metav1.ConditionFalse, "", ""},
+			{reasonUpgradingControlPlane, metav1.ConditionFalse, cp2, cp2Node},
+			{reasonRebootingNode, metav1.ConditionFalse, cp2, cp2Node},
+			{reasonUpgradingControlPlane, metav1.ConditionFalse, "", ""},
+			{reasonUpgradeCompleted, metav1.ConditionTrue, "", ""},
 		}))
 		Expect(talos.upgraded).To(Equal([]string{cp0IP, cp1IP, cp2IP}))
 		declared := "factory.example/nocloud-installer/abc123:" + testTargetVersion

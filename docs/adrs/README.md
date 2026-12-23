@@ -40,3 +40,4 @@ decision with a new ADR; don't rewrite an accepted one.
 | [0025](0025-worker-bootstrap-rendering.md) | Worker bootstrap data is rendered from the TalosConfig and observed inputs |
 | [0026](0026-worker-node-annotations.md) | Worker Nodes carry four vitistack annotations under the v1 keys |
 | [0027](0027-upgrade-guards.md) | Talos machinery decides upgrade paths; only a refused spec halts |
+| [0028](0028-leftover-cordons-cleared-first.md) | Leftover cordons are cleared before a control plane goes down |

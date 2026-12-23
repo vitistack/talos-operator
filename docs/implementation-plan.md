@@ -43,7 +43,7 @@ in `vitistack/common`, with its NodePool amendment (branch
 - [x] Verify a full control-plane upgrade live on the rig.
 - [x] Add an envtest spec for the rolling upgrade, including install-record field ownership.
 - [x] Rename the condition `TalosUpgrading` to `Upgrading`.
-- [ ] Set `ControlPlaneUpgraded` once every control plane runs the target and no install is recorded; NodePools gate on it.
+- [x] Set `ControlPlaneUpgraded` once every control plane runs the target and no install is recorded (OS version only until Kubernetes upgrades exist); NodePools gate on it at the current generation.
 - [x] Decide where the install record lives in v1alpha3: the Machine's `TalosConfig.status.install`, written by the cluster provider (ADR 0022).
 - [x] Move the install record to `TalosConfig.status.install` and drop `status.upgrade`; a second record is a `FatalError`, a control plane without a `TalosConfig` waits.
 - [x] Honour `spec.paused` in the cluster provider: no external action while set; deletion and handback still run.
@@ -96,7 +96,7 @@ NodePool controller:
 - [ ] Create one NodePool per `spec.nodePools[]`, owned by the cluster; copy `replicas` for fixed pools, leave it to the autoscaler for autoscaled ones.
 - [ ] Hash the template and find the current MachineSet by its `vitistack.io/template-hash` label.
 - [ ] Replace: create a MachineSet `<cluster>-<pool>-<random>`, scale it up within `maxSurge`, wait for its Machines to be `Ready`, then scale the old one down within `maxUnavailable`; delete a MachineSet at zero replicas.
-- [ ] Take a new Kubernetes version only after the cluster reports `ControlPlaneUpgraded=True`.
+- [ ] Take a new Kubernetes version only after the cluster reports `ControlPlaneUpgraded=True` with `observedGeneration` equal to its generation, on clusters managed by v2.
 - [ ] Report NodePool status and conditions, and the cluster's `WorkersReady`.
 
 MachineSet controller:

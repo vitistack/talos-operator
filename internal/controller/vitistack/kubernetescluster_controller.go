@@ -65,16 +65,29 @@ const (
 	kubeconfigKey          = "kubeconfig"
 
 	conditionUpgrading = "Upgrading"
+	// conditionControlPlaneUpgraded is True once every control plane runs the
+	// target OS version; NodePools roll only after it (proposal §11.2).
+	// Kubernetes versions are not compared until Kubernetes upgrades exist.
+	// TODO: move the type to vitistack/common when the NodePool controller reads it.
+	conditionControlPlaneUpgraded = "ControlPlaneUpgraded"
 
 	reasonWaitingForCredentials = "WaitingForCredentials"
 	reasonWaitingForNodes       = "WaitingForNodes"
 	reasonNodeUnreachable       = "NodeUnreachable"
 	reasonUpgradeCompleted      = "Completed"
+	reasonUpToDate              = "UpToDate"
+	reasonPending               = "Pending"
 )
 
 // upgradingCondition reports an OS upgrade that is running or waiting.
 func upgradingCondition(reason, message string) *metav1.Condition {
 	return &metav1.Condition{Type: conditionUpgrading, Status: metav1.ConditionTrue, Reason: reason, Message: message}
+}
+
+// controlPlaneUpgradedCondition reports whether every control plane is
+// verified on the target OS version.
+func controlPlaneUpgradedCondition(status metav1.ConditionStatus, reason, message string) *metav1.Condition {
+	return &metav1.Condition{Type: conditionControlPlaneUpgraded, Status: status, Reason: reason, Message: message}
 }
 
 // KubernetesClusterReconciler reconciles a KubernetesCluster object
@@ -247,6 +260,9 @@ func (r *KubernetesClusterReconciler) servesCluster(ctx context.Context, kuberne
 // ensureOSVersion rolls the control planes to targetVersion in place. Workers
 // are left to the NodePool controller.
 func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kubernetesCluster *vitistackv1alpha3.KubernetesCluster, statusPatch *kcStatusPatch, targetVersion string) (ctrl.Result, error) {
+	// Only a pass that verifies every control plane sets it True again.
+	statusPatch.SetCondition(controlPlaneUpgradedCondition(metav1.ConditionFalse, reasonPending,
+		"Control planes are not verified on Talos "+targetVersion))
 	creds, err := r.readCredentials(ctx, kubernetesCluster)
 	if err != nil {
 		return errorResult(statusPatch, err)
@@ -267,6 +283,8 @@ func (r *KubernetesClusterReconciler) ensureOSVersion(ctx context.Context, kuber
 		Reason:  reasonUpgradeCompleted,
 		Message: "All control plane nodes run Talos " + targetVersion,
 	})
+	statusPatch.SetCondition(controlPlaneUpgradedCondition(metav1.ConditionTrue, reasonUpToDate,
+		"All control planes run Talos "+targetVersion))
 	return ctrl.Result{}, nil
 }
 
